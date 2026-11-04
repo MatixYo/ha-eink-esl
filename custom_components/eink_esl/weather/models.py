@@ -60,8 +60,8 @@ class WeatherSnapshot:
     days: tuple[DayForecast, ...]
     hours: tuple[HourlyForecast, ...]
     observed_at: datetime | None
-    moonrise_at: datetime | None = None
-    moonset_at: datetime | None = None
+    sunrise_at: datetime | None = None
+    sunset_at: datetime | None = None
 
 
 def _as_float(value: Any) -> float | None:
@@ -172,8 +172,8 @@ def snapshot_from_state_and_forecast(
     max_days: int = 4,
     max_hours: int = 72,
     home_location: str | None = None,
-    moonrise_at: datetime | None = None,
-    moonset_at: datetime | None = None,
+    sunrise_at: datetime | None = None,
+    sunset_at: datetime | None = None,
 ) -> WeatherSnapshot:
     """Assemble a snapshot from entity state attrs + forecast rows."""
     condition = state if state not in ("unknown", "unavailable", "") else None
@@ -231,6 +231,6 @@ def snapshot_from_state_and_forecast(
         days=days,
         hours=hours,
         observed_at=observed_at,
-        moonrise_at=moonrise_at,
-        moonset_at=moonset_at,
+        sunrise_at=sunrise_at,
+        sunset_at=sunset_at,
     )

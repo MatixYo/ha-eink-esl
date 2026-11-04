@@ -112,3 +112,79 @@ async def test_manual_push_requires_entity() -> None:
         await async_push_weather(MagicMock(), device, entity_id=None)
 
     device.async_upload.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_scheduled_retry_re_renders_and_backs_off() -> None:
+    """Failed BLE then success: second attempt omits hour gate, fresh push."""
+    from homeassistant.exceptions import HomeAssistantError
+
+    from custom_components.eink_esl.const import DOMAIN
+    from custom_components.eink_esl.weather import schedule as weather_schedule
+
+    device = MagicMock()
+    device.address = "AA:BB"
+    device.display_mode = DISPLAY_MODE_WEATHER
+    device.weather_hours = [6]
+    device.weather_entity_id = "weather.home"
+
+    hass = MagicMock()
+    hass.data = {DOMAIN: {"entry-1": device}}
+
+    push = AsyncMock(
+        side_effect=[HomeAssistantError("tag asleep"), None]
+    )
+    sleeps: list[float] = []
+
+    async def _fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+
+    with (
+        patch(
+            "custom_components.eink_esl.weather.push.async_push_weather",
+            new=push,
+        ),
+        patch("asyncio.sleep", new=_fake_sleep),
+    ):
+        await weather_schedule._async_scheduled_push_with_retries(
+            hass,
+            "entry-1",
+            datetime(2026, 11, 4, 6, 0, tzinfo=timezone.utc),
+        )
+
+    assert push.await_count == 2
+    assert push.await_args_list[0].kwargs.get("when") is not None
+    assert push.await_args_list[1].kwargs.get("when") is None
+    assert sleeps == [weather_schedule._RETRY_DELAYS_S[0]]
+
+
+@pytest.mark.asyncio
+async def test_scheduled_retry_stops_on_missing_entity() -> None:
+    from custom_components.eink_esl.const import DOMAIN
+    from custom_components.eink_esl.weather import schedule as weather_schedule
+
+    device = MagicMock()
+    device.display_mode = DISPLAY_MODE_WEATHER
+    device.weather_hours = [6]
+    device.weather_entity_id = "weather.home"
+
+    hass = MagicMock()
+    hass.data = {DOMAIN: {"entry-1": device}}
+
+    push = AsyncMock(side_effect=WeatherError("No weather entity configured"))
+
+    with (
+        patch(
+            "custom_components.eink_esl.weather.push.async_push_weather",
+            new=push,
+        ),
+        patch("asyncio.sleep", new=AsyncMock()) as sleep,
+    ):
+        await weather_schedule._async_scheduled_push_with_retries(
+            hass,
+            "entry-1",
+            datetime(2026, 11, 4, 6, 0, tzinfo=timezone.utc),
+        )
+
+    push.assert_awaited_once()
+    sleep.assert_not_awaited()

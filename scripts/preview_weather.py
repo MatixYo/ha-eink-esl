@@ -156,8 +156,8 @@ def _sample_snapshot() -> WeatherSnapshot:
         ),
         hours=hours,
         observed_at=datetime(2026, 10, 25, 11, 0, tzinfo=timezone.utc),
-        moonrise_at=datetime(2026, 10, 25, 14, 42, tzinfo=timezone.utc),
-        moonset_at=datetime(2026, 10, 26, 1, 18, tzinfo=timezone.utc),
+        sunrise_at=datetime(2026, 10, 25, 5, 12, tzinfo=timezone.utc),
+        sunset_at=datetime(2026, 10, 25, 15, 38, tzinfo=timezone.utc),
     )
 
 

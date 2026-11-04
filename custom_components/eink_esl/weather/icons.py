@@ -198,7 +198,7 @@ def draw_metric_icon(
     *,
     color: Rgb = RED,
 ) -> None:
-    """Tiny e-ink glyph for climate / moon cells (1-bit friendly geometry)."""
+    """Tiny e-ink glyph for climate / sun cells (1-bit friendly geometry)."""
     r = max(4, size // 2)
     key = kind.lower()
     if key == "dew":
@@ -209,10 +209,10 @@ def draw_metric_icon(
         _icon_pressure(draw, cx, cy, r, color)
     elif key == "uv":
         _icon_uv(draw, cx, cy, r, color)
-    elif key == "moonrise":
-        _icon_moon_arrow(draw, cx, cy, r, color, up=True)
-    elif key == "moonset":
-        _icon_moon_arrow(draw, cx, cy, r, color, up=False)
+    elif key == "sunrise":
+        _icon_sun_arrow(draw, cx, cy, r, color, up=True)
+    elif key == "sunset":
+        _icon_sun_arrow(draw, cx, cy, r, color, up=False)
     else:
         draw.rectangle(
             (cx - r // 2, cy - r // 2, cx + r // 2, cy + r // 2), outline=color
@@ -285,7 +285,7 @@ def _icon_uv(
         )
 
 
-def _icon_moon_arrow(
+def _icon_sun_arrow(
     draw: ImageDraw.ImageDraw,
     cx: int,
     cy: int,
@@ -294,23 +294,43 @@ def _icon_moon_arrow(
     *,
     up: bool,
 ) -> None:
-    # Crescent + small up/down chevron (moonrise / moonset).
-    moon_r = max(3, r - 1)
-    mx = cx - 1
-    draw.ellipse(
-        (mx - moon_r, cy - moon_r, mx + moon_r, cy + moon_r), fill=color
-    )
-    cut = moon_r - 1
-    ox = mx + moon_r // 2
-    draw.ellipse(
-        (ox - cut, cy - cut, ox + cut, cy + cut), fill=WHITE
-    )
-    ax = cx + r - 1
+    # Classic e-ink sunrise/sunset: horizon + half disk + short rays.
+    horizon_y = cy + 1
+    draw.line((cx - r, horizon_y, cx + r, horizon_y), fill=color, width=1)
+    sun_r = max(3, r - 1)
     if up:
-        draw.polygon(
-            [(ax, cy - r + 1), (ax - 3, cy + 1), (ax + 3, cy + 1)], fill=color
+        draw.pieslice(
+            (cx - sun_r, horizon_y - sun_r, cx + sun_r, horizon_y + sun_r),
+            start=180,
+            end=360,
+            fill=color,
         )
+        for dx, dy in ((-1, -1), (0, -1), (1, -1)):
+            draw.line(
+                (
+                    cx + dx * (sun_r - 1),
+                    horizon_y - sun_r + 1,
+                    cx + dx * (sun_r + 1),
+                    horizon_y - sun_r - 1 + dy,
+                ),
+                fill=color,
+                width=1,
+            )
     else:
-        draw.polygon(
-            [(ax, cy + r - 1), (ax - 3, cy - 1), (ax + 3, cy - 1)], fill=color
+        draw.pieslice(
+            (cx - sun_r, horizon_y - sun_r, cx + sun_r, horizon_y + sun_r),
+            start=0,
+            end=180,
+            fill=color,
         )
+        for dx in (-1, 0, 1):
+            draw.line(
+                (
+                    cx + dx * (sun_r - 1),
+                    horizon_y + 1,
+                    cx + dx * sun_r,
+                    horizon_y + sun_r - 1,
+                ),
+                fill=color,
+                width=1,
+            )

@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.43] - 2026-11-04
+
+### Added
+
+- Scheduled weather push retries with backoff (fresh render each attempt; one background task per label)
+
+### Changed
+
+- Climate column 3 shows **sunrise / sunset** (not moon), with sun horizon icons
+- Slightly larger climate metric values; values nudged down 2px for alignment
+- Fallback to `sun.sun` next rise/set when astral times are unavailable
+
 ## [0.1.42] - 2026-11-04
 
 ### Changed

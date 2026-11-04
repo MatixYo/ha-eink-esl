@@ -227,6 +227,7 @@ def _draw_header(
     temp_font = load_font(28, bold=False)
     label_font = load_font(12, bold=True)
     value_font = load_font(13)
+    climate_font = load_font(14)  # 3-column metrics (dew/press/sun…)
     compass_font = load_font(15, bold=True)
     cond_font = load_font(11)
 
@@ -284,7 +285,7 @@ def _draw_header(
         28,
     )
     _draw_climate_grid(
-        draw, grid_box, _climate_cells(snapshot, now), value_font
+        draw, grid_box, _climate_cells(snapshot, now), climate_font
     )
 
     wind_box = Box(
@@ -304,8 +305,8 @@ def _climate_cells(
 ) -> list[tuple[str, str]]:
     """Metric cells as ``(icon_kind, value)`` for a 3×2 grid.
 
-    Columns: dew/humidity | pressure/UV | moonrise/moonset.
-    Missing values still keep the slot so the moon column stays aligned.
+    Columns: dew/humidity | pressure/UV | sunrise/sunset.
+    Missing values still keep the slot so the sun column stays aligned.
     """
     pressure_value = "—"
     if snapshot.pressure is not None:
@@ -324,7 +325,7 @@ def _climate_cells(
             else "—",
         ),
         ("pressure", pressure_value),
-        ("moonrise", _format_clock(snapshot.moonrise_at, now)),
+        ("sunrise", _format_clock(snapshot.sunrise_at, now)),
         (
             "humidity",
             f"{int(round(snapshot.humidity))}%"
@@ -332,7 +333,7 @@ def _climate_cells(
             else "—",
         ),
         ("uv", uv_value),
-        ("moonset", _format_clock(snapshot.moonset_at, now)),
+        ("sunset", _format_clock(snapshot.sunset_at, now)),
     ]
 
 
@@ -353,7 +354,7 @@ def _draw_climate_grid(
     cells: list[tuple[str, str]],
     value_font: object,
 ) -> None:
-    """Icon + black value in a 3×2 grid (dew/humid | press/UV | moon↑/moon↓)."""
+    """Icon + black value in a 3×2 grid (dew/humid | press/UV | sun↑/sun↓)."""
     if not cells or box.w < 36 or box.h < 16:
         return
     cols = 3
@@ -376,7 +377,7 @@ def _draw_climate_grid(
         icon_cy = cell.y + cell.h // 2
         draw_metric_icon(draw, kind, icon_cx, icon_cy, icon_size, color=RED)
         cursor = float(icon_cx + icon_size // 2 + 3)
-        baseline = float(cell.y + cell.h - 2)
+        baseline = float(cell.y + cell.h)  # +2px vs previous (-2)
         text = _fit_text(
             draw, value, value_font, max(0, cell.right - cursor)
         )

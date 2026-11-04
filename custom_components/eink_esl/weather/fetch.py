@@ -6,7 +6,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from .astro import moonrise_moonset
+from .astro import sunrise_sunset
 from .errors import WeatherError
 from .models import WeatherSnapshot, snapshot_from_state_and_forecast
 
@@ -99,12 +99,17 @@ async def async_fetch_weather_snapshot(
     except Exception:  # noqa: BLE001
         tz = ZoneInfo("UTC")
     local_day = (observed or dt_util.utcnow()).astimezone(tz).date()
-    moonrise_at, moonset_at = moonrise_moonset(
+    sunrise_at, sunset_at = sunrise_sunset(
         getattr(hass.config, "latitude", None),
         getattr(hass.config, "longitude", None),
         local_day,
         tz,
     )
+    if sunrise_at is None or sunset_at is None:
+        # Fallback: core ``sun.sun`` next rise/set (always present in HA).
+        sun_rise, sun_set = _sun_entity_times(hass, tz)
+        sunrise_at = sunrise_at or sun_rise
+        sunset_at = sunset_at or sun_set
 
     return snapshot_from_state_and_forecast(
         entity_id=entity_id,
@@ -116,8 +121,8 @@ async def async_fetch_weather_snapshot(
         max_days=max_days,
         max_hours=max_hours,
         home_location=str(home_location) if home_location else None,
-        moonrise_at=moonrise_at,
-        moonset_at=moonset_at,
+        sunrise_at=sunrise_at,
+        sunset_at=sunset_at,
     )
 
 
@@ -132,3 +137,31 @@ def list_weather_entity_ids(hass: HomeAssistant) -> list[str]:
         labeled.append((name.lower(), entity_id))
     labeled.sort()
     return [entity_id for _, entity_id in labeled]
+
+
+def _sun_entity_times(
+    hass: HomeAssistant, tz: ZoneInfo
+) -> tuple[datetime | None, datetime | None]:
+    """Read ``next_rising`` / ``next_setting`` from ``sun.sun`` if present."""
+    from datetime import datetime as dt_cls
+
+    state = hass.states.get("sun.sun")
+    if state is None:
+        return None, None
+
+    def _parse(key: str) -> datetime | None:
+        raw = state.attributes.get(key)
+        if raw is None:
+            return None
+        if isinstance(raw, dt_cls):
+            value = raw
+        else:
+            try:
+                value = dt_cls.fromisoformat(str(raw).replace("Z", "+00:00"))
+            except ValueError:
+                return None
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=ZoneInfo("UTC"))
+        return value.astimezone(tz)
+
+    return _parse("next_rising"), _parse("next_setting")
