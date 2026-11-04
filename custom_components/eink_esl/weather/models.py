@@ -60,6 +60,8 @@ class WeatherSnapshot:
     days: tuple[DayForecast, ...]
     hours: tuple[HourlyForecast, ...]
     observed_at: datetime | None
+    moonrise_at: datetime | None = None
+    moonset_at: datetime | None = None
 
 
 def _as_float(value: Any) -> float | None:
@@ -170,6 +172,8 @@ def snapshot_from_state_and_forecast(
     max_days: int = 4,
     max_hours: int = 72,
     home_location: str | None = None,
+    moonrise_at: datetime | None = None,
+    moonset_at: datetime | None = None,
 ) -> WeatherSnapshot:
     """Assemble a snapshot from entity state attrs + forecast rows."""
     condition = state if state not in ("unknown", "unavailable", "") else None
@@ -181,6 +185,17 @@ def snapshot_from_state_and_forecast(
         hourly_forecast_from_mapping(row)
         for row in (forecast_hours or [])[: max(0, max_hours)]
     )
+    # When the entity is briefly unavailable, fall back to the nearest hour.
+    temperature = _as_float(attributes.get("temperature"))
+    humidity = _as_float(attributes.get("humidity"))
+    if condition is None and hours:
+        first = hours[0]
+        if first.condition:
+            condition = first.condition
+        if temperature is None:
+            temperature = first.temperature
+        if humidity is None:
+            humidity = first.humidity
     friendly = attributes.get("friendly_name")
     location_name = resolve_location_name(
         friendly_name=str(friendly).strip() if friendly else None,
@@ -191,8 +206,8 @@ def snapshot_from_state_and_forecast(
         entity_id=entity_id,
         location_name=location_name,
         condition=condition,
-        temperature=_as_float(attributes.get("temperature")),
-        humidity=_as_float(attributes.get("humidity")),
+        temperature=temperature,
+        humidity=humidity,
         dew_point=_as_float(attributes.get("dew_point")),
         pressure=_as_float(attributes.get("pressure")),
         wind_speed=_as_float(attributes.get("wind_speed")),
@@ -216,4 +231,6 @@ def snapshot_from_state_and_forecast(
         days=days,
         hours=hours,
         observed_at=observed_at,
+        moonrise_at=moonrise_at,
+        moonset_at=moonset_at,
     )

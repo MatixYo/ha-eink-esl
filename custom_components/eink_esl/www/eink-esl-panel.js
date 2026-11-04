@@ -50,7 +50,6 @@ class EinkEslPanel extends HTMLElement {
     this._inflightPreviewKey = "";
     this._weatherEntityId = null;
     this._weatherListKeyCache = "";
-    this._generatingWeather = false;
     this._sendingWeather = false;
     this._displayMode = "image";
     this._weatherHours = [];
@@ -387,12 +386,10 @@ class EinkEslPanel extends HTMLElement {
                 />
               </label>
               <p class="field-hint">
-                Local clock hours (0–23). Empty = manual only. Saved to the label.
+                Local clock hours (0–23). Empty = manual only. Press Save schedule to store.
               </p>
               <div class="row">
-                <button type="button" id="generate-weather" disabled>
-                  Preview
-                </button>
+                <button type="button" id="save-weather" disabled>Save schedule</button>
                 <button type="button" class="primary" id="send-weather" disabled>
                   Send now
                 </button>
@@ -460,24 +457,39 @@ class EinkEslPanel extends HTMLElement {
     });
     root.getElementById("weather").addEventListener("change", (event) => {
       this._weatherEntityId = event.target.value || null;
-      void this._saveDisplayOptions({ weather_entity_id: this._weatherEntityId });
       this._updateActions();
     });
     root.getElementById("weather-hours").addEventListener("input", (event) => {
-      window.clearTimeout(this._hoursTimer);
-      const raw = event.target.value;
-      this._hoursTimer = window.setTimeout(() => {
-        this._weatherHours = this._parseHoursInput(raw);
-        void this._saveDisplayOptions({ weather_hours: this._weatherHours });
-      }, 600);
+      this._weatherHours = this._parseHoursInput(event.target.value);
+      this._updateActions();
     });
     root
-      .getElementById("generate-weather")
-      .addEventListener("click", () => void this._generateWeather());
+      .getElementById("save-weather")
+      .addEventListener("click", () => void this._saveWeatherSchedule());
     root
       .getElementById("send-weather")
       .addEventListener("click", () => void this._sendWeather());
     root.getElementById("send").addEventListener("click", () => void this._send());
+  }
+
+  async _saveWeatherSchedule() {
+    if (!this._deviceId || !this._weatherEntityId) {
+      this._setStatus("Choose a weather entity first.");
+      return;
+    }
+    const hoursInput = this.shadowRoot.getElementById("weather-hours");
+    this._weatherHours = this._parseHoursInput(hoursInput?.value || "");
+    const ok = await this._saveDisplayOptions({
+      display_mode: "weather",
+      weather_entity_id: this._weatherEntityId,
+      weather_hours: this._weatherHours,
+    });
+    if (ok) {
+      const hoursText = this._weatherHours.length
+        ? this._formatHoursInput(this._weatherHours)
+        : "manual only";
+      this._setStatus(`Schedule saved (${hoursText}).`);
+    }
   }
 
   _parseHoursInput(raw) {
@@ -1046,62 +1058,12 @@ class EinkEslPanel extends HTMLElement {
     reader.readAsDataURL(file);
   }
 
-  async _generateWeather() {
-    if (
-      !this._hass ||
-      !this._deviceId ||
-      !this._weatherEntityId ||
-      this._busy ||
-      this._generatingWeather
-    ) {
-      return;
-    }
-    this._generatingWeather = true;
-    this._updateActions();
-    this._setStatus("Generating weather…");
-    try {
-      const response = await this._hass.fetchWithAuth("/api/eink_esl/weather", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          device_id: this._deviceId,
-          entity_id: this._weatherEntityId,
-        }),
-      });
-      if (!response.ok) {
-        let detail = `Weather HTTP ${response.status}`;
-        try {
-          const errBody = await response.json();
-          if (errBody?.message) detail = errBody.message;
-        } catch {
-          /* ignore */
-        }
-        throw new Error(detail);
-      }
-      const result = await response.json();
-      const dataUrl = `data:${result.content_type};base64,${result.content}`;
-      await this._adoptGeneratedImage(
-        dataUrl,
-        result.width,
-        result.height,
-        this._weatherEntityId
-      );
-      this._setStatus("Weather ready — review Preview, then Send now.");
-    } catch (error) {
-      this._setStatus(error?.message || String(error));
-    } finally {
-      this._generatingWeather = false;
-      this._updateActions();
-    }
-  }
-
   async _sendWeather() {
     if (
       !this._hass ||
       !this._deviceId ||
       !this._weatherEntityId ||
       this._busy ||
-      this._generatingWeather ||
       this._sendingWeather
     ) {
       return;
@@ -1454,29 +1416,26 @@ class EinkEslPanel extends HTMLElement {
       Boolean(this._deviceId) &&
       Boolean(this._source) &&
       !this._previewing &&
-      !this._generatingWeather &&
       !this._sendingWeather;
     if (send) {
       send.disabled = !canSend;
       send.textContent = this._busy ? "Abort & send…" : "Send";
     }
 
-    const generate = root.getElementById("generate-weather");
-    if (generate) {
-      generate.disabled =
+    const saveWeather = root.getElementById("save-weather");
+    if (saveWeather) {
+      saveWeather.disabled =
         this._busy ||
-        this._generatingWeather ||
         this._sendingWeather ||
+        this._savingDisplay ||
         !this._deviceId ||
         !this._weatherEntityId;
-      generate.textContent = this._generatingWeather ? "Previewing…" : "Preview";
     }
 
     const sendWeather = root.getElementById("send-weather");
     if (sendWeather) {
       sendWeather.disabled =
         this._busy ||
-        this._generatingWeather ||
         this._sendingWeather ||
         !this._deviceId ||
         !this._weatherEntityId;
@@ -1487,8 +1446,7 @@ class EinkEslPanel extends HTMLElement {
           : "Send now";
     }
 
-    const locked =
-      this._busy || this._generatingWeather || this._sendingWeather;
+    const locked = this._busy || this._sendingWeather;
     for (const id of [
       "device",
       "fit",
@@ -1504,6 +1462,7 @@ class EinkEslPanel extends HTMLElement {
       const el = root.getElementById(id);
       if (el) el.disabled = locked;
     }
+    if (saveWeather && locked) saveWeather.disabled = true;
     root.getElementById("file")?.closest(".drop")?.classList.toggle(
       "is-disabled",
       locked

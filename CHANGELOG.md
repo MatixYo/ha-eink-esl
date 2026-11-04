@@ -5,6 +5,19 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.41] - 2026-11-04
+
+### Added
+
+- Weather header metric icons (dew / humidity / pressure / UV) instead of text labels
+- Third climate column: moonrise / moonset (via `astral` + HA home coordinates)
+- Sidebar **Save schedule** for weather entity + refresh hours
+
+### Changed
+
+- Soft-fail when `weather.*` is briefly `unavailable`/`unknown` if forecasts still load
+- Removed weather **Preview** from the sidebar (Send now is enough)
+
 ## [0.1.40] - 2026-11-04
 
 ### Added

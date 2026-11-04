@@ -32,18 +32,14 @@ from .i18n import (
     WeatherLang,
     compass_label,
     condition_label,
-    dew_label,
     gust_label,
-    humidity_label,
     precip_legend_label,
-    pressure_label,
     temp_legend_label,
     today_label,
-    uv_label,
     weekday_short,
     wind_label,
 )
-from .icons import draw_condition_icon
+from .icons import draw_condition_icon, draw_metric_icon
 from .models import DayForecast, HourlyForecast, WeatherSnapshot
 
 _FALLBACK_TZ = ZoneInfo("UTC")
@@ -288,7 +284,7 @@ def _draw_header(
         28,
     )
     _draw_climate_grid(
-        draw, grid_box, _climate_cells(snapshot, lang), label_font, value_font
+        draw, grid_box, _climate_cells(snapshot, now), value_font
     )
 
     wind_box = Box(
@@ -304,47 +300,68 @@ def _draw_header(
 
 
 def _climate_cells(
-    snapshot: WeatherSnapshot, lang: WeatherLang
+    snapshot: WeatherSnapshot, now: datetime
 ) -> list[tuple[str, str]]:
-    """Up to four cells for the 2×2 grid (rosa / wilg / ciśn / UV)."""
-    cells: list[tuple[str, str]] = []
-    if snapshot.dew_point is not None:
-        cells.append((dew_label(lang).upper(), _format_temp(snapshot.dew_point)))
-    if snapshot.humidity is not None:
-        cells.append(
-            (humidity_label(lang).upper(), f"{int(round(snapshot.humidity))}%")
-        )
+    """Metric cells as ``(icon_kind, value)`` for a 3×2 grid.
+
+    Columns: dew/humidity | pressure/UV | moonrise/moonset.
+    Missing values still keep the slot so the moon column stays aligned.
+    """
+    pressure_value = "—"
     if snapshot.pressure is not None:
         unit = snapshot.pressure_unit or "hPa"
-        cells.append(
-            (
-                pressure_label(lang).upper(),
-                f"{_format_number(snapshot.pressure)} {unit}",
-            )
-        )
-    if snapshot.uv_index is not None:
-        # UV index is dimensionless — no physical unit; show as integer.
-        cells.append(
-            (uv_label(lang).upper(), str(int(round(snapshot.uv_index))))
-        )
-    return cells[:4]
+        pressure_value = f"{_format_number(snapshot.pressure)} {unit}"
+    uv_value = (
+        str(int(round(snapshot.uv_index)))
+        if snapshot.uv_index is not None
+        else "—"
+    )
+    return [
+        (
+            "dew",
+            _format_temp(snapshot.dew_point)
+            if snapshot.dew_point is not None
+            else "—",
+        ),
+        ("pressure", pressure_value),
+        ("moonrise", _format_clock(snapshot.moonrise_at, now)),
+        (
+            "humidity",
+            f"{int(round(snapshot.humidity))}%"
+            if snapshot.humidity is not None
+            else "—",
+        ),
+        ("uv", uv_value),
+        ("moonset", _format_clock(snapshot.moonset_at, now)),
+    ]
+
+
+def _format_clock(when: datetime | None, now: datetime) -> str:
+    if when is None:
+        return "—"
+    local = when
+    if local.tzinfo is None and now.tzinfo is not None:
+        local = local.replace(tzinfo=now.tzinfo)
+    elif now.tzinfo is not None:
+        local = local.astimezone(now.tzinfo)
+    return f"{local.hour:02d}:{local.minute:02d}"
 
 
 def _draw_climate_grid(
     draw: ImageDraw.ImageDraw,
     box: Box,
     cells: list[tuple[str, str]],
-    label_font: object,
     value_font: object,
 ) -> None:
-    """Red labels + black values in a 2×2 grid inside ``box``."""
-    if not cells or box.w < 20 or box.h < 16:
+    """Icon + black value in a 3×2 grid (dew/humid | press/UV | moon↑/moon↓)."""
+    if not cells or box.w < 36 or box.h < 16:
         return
-    cols = 2
+    cols = 3
     rows = 2
     cell_w = box.w // cols
     cell_h = box.h // rows
-    for index, (label, value) in enumerate(cells):
+    icon_size = min(11, cell_h - 2)
+    for index, (kind, value) in enumerate(cells):
         col = index % cols
         row = index // cols
         if row >= rows:
@@ -355,12 +372,11 @@ def _draw_climate_grid(
             cell_w if col < cols - 1 else box.right - (box.x + col * cell_w),
             cell_h,
         )
-        cursor = float(cell.x)
+        icon_cx = cell.x + icon_size // 2 + 1
+        icon_cy = cell.y + cell.h // 2
+        draw_metric_icon(draw, kind, icon_cx, icon_cy, icon_size, color=RED)
+        cursor = float(icon_cx + icon_size // 2 + 3)
         baseline = float(cell.y + cell.h - 2)
-        draw.text(
-            (cursor, baseline), label, fill=RED, font=label_font, anchor="ls"
-        )
-        cursor += draw.textlength(label, font=label_font) + 2
         text = _fit_text(
             draw, value, value_font, max(0, cell.right - cursor)
         )

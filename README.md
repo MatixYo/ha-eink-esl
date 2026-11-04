@@ -6,7 +6,7 @@ Home Assistant custom integration for **electronic shelf labels (ESL)** with e-i
 |---|---|
 | **Domain** | `eink_esl` |
 | **HACS** | Custom repository → **Integration** |
-| **Version** | 0.1.40 |
+| **Version** | 0.1.41 |
 | **Transport** | Bluetooth Low Energy via Home Assistant Bluetooth |
 
 ## Features
@@ -33,7 +33,7 @@ Wake the label so it advertises if it does not appear in discovery. Buttonless t
 Open **E-Ink ESL** in the HA sidebar: choose a label, then **Image** or **Weather**.
 
 - **Image** — drop a file, adjust fit/color, **Send**
-- **Weather** — pick a `weather.*` entity, optional auto-refresh hours (`6, 12`), **Preview**, **Send now**
+- **Weather** — pick a `weather.*` entity, optional auto-refresh hours (`6, 12`), **Save schedule**, **Send now**
 
 ### Service
 

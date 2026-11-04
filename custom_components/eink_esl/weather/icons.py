@@ -187,3 +187,130 @@ def _wind(
             fill=color,
             width=max(2, r // 8),
         )
+
+
+def draw_metric_icon(
+    draw: ImageDraw.ImageDraw,
+    kind: str,
+    cx: int,
+    cy: int,
+    size: int = 11,
+    *,
+    color: Rgb = RED,
+) -> None:
+    """Tiny e-ink glyph for climate / moon cells (1-bit friendly geometry)."""
+    r = max(4, size // 2)
+    key = kind.lower()
+    if key == "dew":
+        _icon_droplet(draw, cx, cy, r, color)
+    elif key == "humidity":
+        _icon_humidity(draw, cx, cy, r, color)
+    elif key == "pressure":
+        _icon_pressure(draw, cx, cy, r, color)
+    elif key == "uv":
+        _icon_uv(draw, cx, cy, r, color)
+    elif key == "moonrise":
+        _icon_moon_arrow(draw, cx, cy, r, color, up=True)
+    elif key == "moonset":
+        _icon_moon_arrow(draw, cx, cy, r, color, up=False)
+    else:
+        draw.rectangle(
+            (cx - r // 2, cy - r // 2, cx + r // 2, cy + r // 2), outline=color
+        )
+
+
+def _icon_droplet(
+    draw: ImageDraw.ImageDraw, cx: int, cy: int, r: int, color: Rgb
+) -> None:
+    # Teardrop: triangle tip + round body (classic dew-point mark).
+    tip_y = cy - r
+    body_r = max(2, r - 1)
+    draw.polygon(
+        [(cx, tip_y), (cx - body_r, cy), (cx + body_r, cy)], fill=color
+    )
+    draw.ellipse(
+        (cx - body_r, cy - body_r // 2, cx + body_r, cy + body_r), fill=color
+    )
+
+
+def _icon_humidity(
+    draw: ImageDraw.ImageDraw, cx: int, cy: int, r: int, color: Rgb
+) -> None:
+    # Three stacked wave strokes — distinct from the dew droplet.
+    for i, y_off in enumerate((-r + 2, 0, r - 2)):
+        half = r - (i % 2)
+        draw.arc(
+            (cx - half, cy + y_off - 2, cx + half, cy + y_off + 2),
+            start=200,
+            end=340,
+            fill=color,
+            width=max(1, r // 4),
+        )
+
+
+def _icon_pressure(
+    draw: ImageDraw.ImageDraw, cx: int, cy: int, r: int, color: Rgb
+) -> None:
+    # Barometer: semicircle dial + needle.
+    draw.arc(
+        (cx - r, cy - r + 1, cx + r, cy + r - 1),
+        start=200,
+        end=340,
+        fill=color,
+        width=max(1, r // 4),
+    )
+    draw.line((cx, cy + 1, cx + r // 2, cy - r // 2), fill=color, width=1)
+    draw.rectangle(
+        (cx - r + 1, cy + r // 3, cx + r - 1, cy + r // 3 + 1), fill=color
+    )
+
+
+def _icon_uv(
+    draw: ImageDraw.ImageDraw, cx: int, cy: int, r: int, color: Rgb
+) -> None:
+    # Compact sun (UV index).
+    core = max(2, r // 2)
+    draw.ellipse((cx - core, cy - core, cx + core, cy + core), fill=color)
+    ray = max(1, r // 3)
+    for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (1, -1), (-1, 1), (1, 1)):
+        draw.line(
+            (
+                cx + dx * (core + 1),
+                cy + dy * (core + 1),
+                cx + dx * (core + 1 + ray),
+                cy + dy * (core + 1 + ray),
+            ),
+            fill=color,
+            width=1,
+        )
+
+
+def _icon_moon_arrow(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    r: int,
+    color: Rgb,
+    *,
+    up: bool,
+) -> None:
+    # Crescent + small up/down chevron (moonrise / moonset).
+    moon_r = max(3, r - 1)
+    mx = cx - 1
+    draw.ellipse(
+        (mx - moon_r, cy - moon_r, mx + moon_r, cy + moon_r), fill=color
+    )
+    cut = moon_r - 1
+    ox = mx + moon_r // 2
+    draw.ellipse(
+        (ox - cut, cy - cut, ox + cut, cy + cut), fill=WHITE
+    )
+    ax = cx + r - 1
+    if up:
+        draw.polygon(
+            [(ax, cy - r + 1), (ax - 3, cy + 1), (ax + 3, cy + 1)], fill=color
+        )
+    else:
+        draw.polygon(
+            [(ax, cy + r - 1), (ax - 3, cy - 1), (ax + 3, cy - 1)], fill=color
+        )
