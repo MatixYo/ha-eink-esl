@@ -17,9 +17,19 @@ from .ble import EinkBleClient, TransferAborted, TransferError, TransferProgress
 from .ble.client import DEFAULT_CONNECT_TIMEOUT_S
 from .const import (
     CONF_ADDRESS,
+    CONF_DISPLAY_MODE,
     CONF_PANEL_ID,
+    CONF_WEATHER_ENTITY_ID,
+    CONF_WEATHER_HOURS,
+    DISPLAY_MODE_IMAGE,
     DOMAIN,
     EVENT_TRANSFER_PROGRESS,
+)
+from .display_mode import (
+    DisplayMode,
+    normalize_display_mode,
+    normalize_weather_entity_id,
+    normalize_weather_hours,
 )
 from .image import (
     EncodedImage,
@@ -64,6 +74,25 @@ class EinkEslDevice:
     @property
     def panel_label(self) -> str:
         return panel_by_id(self.panel_id).label
+
+    @property
+    def display_mode(self) -> DisplayMode:
+        """``image`` (static upload) or ``weather`` (card + optional schedule)."""
+        return normalize_display_mode(
+            self.entry.options.get(CONF_DISPLAY_MODE, DISPLAY_MODE_IMAGE)
+        )
+
+    @property
+    def weather_entity_id(self) -> str | None:
+        """Configured weather entity for this label, if any."""
+        return normalize_weather_entity_id(
+            self.entry.options.get(CONF_WEATHER_ENTITY_ID)
+        )
+
+    @property
+    def weather_hours(self) -> list[int]:
+        """Whole clock hours (0–23) for automatic weather refresh."""
+        return normalize_weather_hours(self.entry.options.get(CONF_WEATHER_HOURS))
 
     async def async_encode(
         self,
@@ -129,11 +158,18 @@ class EinkEslDevice:
         fit: FitMode = "contain",
         background: tuple[int, int, int] = (255, 255, 255),
         abort: Callable[[], bool] | None = None,
+        slot_label: str = "",
+        weather_entity_id: str | None = None,
+        display_mode: str | None = None,
+        weather_hours: list[int] | None = None,
     ) -> None:
         """Quantize ``image_bytes`` and push them to the tag.
 
         Starting a new upload bumps ``_upload_epoch`` so any in-flight transfer
         on this device sees abort and exits before this one takes the lock.
+        Optional ``slot_*`` / weather fields are written to the slot cache after
+        a successful transfer (weather pushes set them; image uploads leave
+        defaults so previous weather meta is preserved when omitted).
         """
         self._upload_epoch += 1
         epoch = self._upload_epoch
@@ -153,6 +189,10 @@ class EinkEslDevice:
                     fit=fit,
                     background=background,
                     should_abort=should_abort,
+                    slot_label=slot_label,
+                    weather_entity_id=weather_entity_id,
+                    display_mode=display_mode,
+                    weather_hours=weather_hours,
                 )
             except TransferAborted as err:
                 raise HomeAssistantError("Transfer cancelled") from err
@@ -165,6 +205,10 @@ class EinkEslDevice:
         fit: FitMode,
         background: tuple[int, int, int],
         should_abort: Callable[[], bool],
+        slot_label: str = "",
+        weather_entity_id: str | None = None,
+        display_mode: str | None = None,
+        weather_hours: list[int] | None = None,
     ) -> None:
         """Run encode + BLE connect/transfer while holding ``_lock``."""
         self._fire_progress("encoding", message="Encoding image…")
@@ -268,7 +312,14 @@ class EinkEslDevice:
                     self.panel_label,
                 )
                 await self._async_remember_frame(
-                    encoded, mode=mode, fit=fit, background=background
+                    encoded,
+                    mode=mode,
+                    fit=fit,
+                    background=background,
+                    slot_label=slot_label,
+                    weather_entity_id=weather_entity_id,
+                    display_mode=display_mode,
+                    weather_hours=weather_hours,
                 )
                 return
 
@@ -433,6 +484,10 @@ class EinkEslDevice:
         mode: QuantizeMode,
         fit: FitMode,
         background: tuple[int, int, int],
+        slot_label: str = "",
+        weather_entity_id: str | None = None,
+        display_mode: str | None = None,
+        weather_hours: list[int] | None = None,
     ) -> None:
         """Persist the quantized preview in HA Store after a successful send."""
         from .slot_cache import async_save_slot
@@ -455,7 +510,10 @@ class EinkEslDevice:
                 fit="stretch",
                 mode="nearest",
                 background=bg,
-                label="",
+                label=slot_label,
+                weather_entity_id=weather_entity_id,
+                display_mode=display_mode,
+                weather_hours=weather_hours,
             )
         except Exception:  # noqa: BLE001 - cache must not fail the transfer
             _LOGGER.exception(

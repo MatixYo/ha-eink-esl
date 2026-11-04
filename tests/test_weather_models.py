@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from custom_components.eink_esl.weather.models import (
+    resolve_location_name,
     snapshot_from_state_and_forecast,
 )
 
@@ -73,6 +74,15 @@ def test_snapshot_from_met_no_shaped_payload() -> None:
     )
     assert snap.condition == "rainy"
     assert snap.location_name == "Forecast Home"
+    snap_home = snapshot_from_state_and_forecast(
+        entity_id="weather.forecast_home",
+        state="rainy",
+        attributes=attributes,
+        forecast_days=forecast,
+        forecast_hours=hours,
+        home_location="Warszawa",
+    )
+    assert snap_home.location_name == "Warszawa"
     assert snap.temperature == 8.1
     assert snap.dew_point == 4.3
     assert snap.wind_gust_speed == 18.2
@@ -93,3 +103,22 @@ def test_unknown_state_clears_condition() -> None:
     assert snap.condition is None
     assert snap.days == ()
     assert snap.hours == ()
+
+
+def test_resolve_location_prefers_home_over_forecast_home() -> None:
+    assert (
+        resolve_location_name(
+            friendly_name="Forecast Home",
+            entity_id="weather.forecast_home",
+            home_location="Kraków",
+        )
+        == "Kraków"
+    )
+    assert (
+        resolve_location_name(
+            friendly_name="Gdańsk",
+            entity_id="weather.gdansk",
+            home_location="Kraków",
+        )
+        == "Gdańsk"
+    )

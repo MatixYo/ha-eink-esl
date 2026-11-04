@@ -44,15 +44,15 @@ upload_image:
 
 upload_weather:
   name: Upload weather
-  description: Render current weather (plus a 5-day strip) and transfer it to an e-ink shelf label.
+  description: Render current weather (plus a multi-day strip) and transfer it to an e-ink shelf label. Uses the label's configured weather entity when entity_id is omitted.
   target:
     device:
       integration: eink_esl
   fields:
     entity_id:
       name: Weather entity
-      description: Home Assistant weather entity to render (for example weather.forecast_home).
-      required: true
+      description: Home Assistant weather entity to render (for example weather.home). Optional when the label already has a weather entity configured.
+      required: false
       selector:
         entity:
           domain: weather

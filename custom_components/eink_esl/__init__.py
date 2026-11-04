@@ -23,6 +23,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     from homeassistant.helpers import device_registry as dr
 
     from .device import EinkEslDevice
+    from .display_mode import migrate_entry_options, options_need_migration
     from .protocol import DEFAULT_PANEL_ID, panel_by_id
     from .services import async_setup_services
 
@@ -32,6 +33,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Older installs created entries without unique_id → Add device listed them again.
     if entry.unique_id != address:
         hass.config_entries.async_update_entry(entry, unique_id=address)
+
+    # Step 1 display-mode defaults (image + empty hours) without wiping panel.
+    if options_need_migration(dict(entry.options)):
+        migrated = migrate_entry_options(
+            dict(entry.options),
+            dict(entry.data),
+            default_panel_id=DEFAULT_PANEL_ID,
+        )
+        hass.config_entries.async_update_entry(entry, options=migrated)
 
     device = EinkEslDevice(hass, entry)
     hass.data[DOMAIN][entry.entry_id] = device
@@ -60,6 +70,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
+
+    from .weather.schedule import async_setup_weather_schedule
+
+    await async_setup_weather_schedule(hass, entry)
 
     _LOGGER.debug(
         "Set up %s entry %s (address=%s panel=%s)",

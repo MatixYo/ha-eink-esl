@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.40] - 2026-11-04
+
+### Added
+
+- Per-label display zones: **Image** vs **Weather** (`display_mode`, weather entity, auto-refresh hours)
+- Hourly weather schedule via `async_track_time_change` (same push path as manual upload)
+- Shared `async_push_weather` used by `upload_weather` and the scheduler
+- Sidebar mode toggle (Image | Weather): entity picker, refresh hours, Preview, **Send now**
+- Configure options: panel + display mode + weather entity + multi-select hours
+- `GET`/`PUT` `/api/eink_esl/display` for panel ↔ config entry options
+
+### Changed
+
+- Weather chart window is **48h** (aligned with met.no hourly precipitation coverage)
+- Location header prefers Home Assistant `location_name` over generic “Forecast Home”
+- `upload_weather` `entity_id` is optional when the label already has a weather entity configured
+
 ## [0.1.39] - 2026-11-04
 
 ### Changed

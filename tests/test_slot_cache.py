@@ -40,6 +40,8 @@ async def test_save_and_get_slot_roundtrip(monkeypatch: pytest.MonkeyPatch) -> N
         height=184,
         label="weather.forecast_home",
         weather_entity_id="weather.forecast_home",
+        display_mode="weather",
+        weather_hours=[12, 6],
     )
 
     loaded = await slot_cache.async_get_slot(hass, "entry-1")
@@ -47,11 +49,44 @@ async def test_save_and_get_slot_roundtrip(monkeypatch: pytest.MonkeyPatch) -> N
     assert loaded["width"] == 384
     assert loaded["height"] == 184
     assert loaded["weather_entity_id"] == "weather.forecast_home"
+    assert loaded["display_mode"] == "weather"
+    assert loaded["weather_hours"] == [6, 12]
     assert base64.b64decode(loaded["content_b64"]) == png
 
     payload = slot_cache.slot_to_api_payload(loaded)
     assert payload["content"] == loaded["content_b64"]
     assert payload["label"] == "weather.forecast_home"
+    assert payload["display_mode"] == "weather"
+    assert payload["weather_hours"] == [6, 12]
+
+
+@pytest.mark.asyncio
+async def test_save_slot_meta_updates_display_zone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hass = SimpleNamespace(data={"eink_esl": {}})
+    store = _FakeStore()
+
+    async def fake_get_store(_hass):
+        return store
+
+    monkeypatch.setattr(slot_cache, "async_get_store", fake_get_store)
+
+    await slot_cache.async_save_slot_meta(
+        hass,
+        "entry-2",
+        display_mode="weather",
+        weather_entity_id="weather.home",
+        weather_hours=["6", 12],
+        label="Kitchen",
+    )
+    # Meta-only slot has empty PNG — async_get_slot filters those out.
+    data = await slot_cache.async_load_data(hass)
+    slot = data["slots"]["entry-2"]
+    assert slot["display_mode"] == "weather"
+    assert slot["weather_entity_id"] == "weather.home"
+    assert slot["weather_hours"] == [6, 12]
+    assert slot["label"] == "Kitchen"
 
 
 def test_slot_to_api_payload_shapes_fields() -> None:
@@ -66,8 +101,12 @@ def test_slot_to_api_payload_shapes_fields() -> None:
             "background": "white",
             "label": "x",
             "weather_entity_id": "weather.home",
+            "display_mode": "image",
+            "weather_hours": [0, 23],
             "saved_at": "t",
         }
     )
     assert payload["content"] == "abc"
     assert payload["weather_entity_id"] == "weather.home"
+    assert payload["display_mode"] == "image"
+    assert payload["weather_hours"] == [0, 23]

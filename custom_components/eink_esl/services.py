@@ -18,7 +18,7 @@ from .const import DOMAIN
 from .device_lookup import devices_from_ids
 from .image_input import decode_image_payload
 from .weather.errors import WeatherError
-from .weather.generate import async_generate_weather_png
+from .weather.push import async_push_weather
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ UPLOAD_SCHEMA = vol.Schema(
 UPLOAD_WEATHER_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_DEVICE_ID): cv.ensure_list,
-        vol.Required(ATTR_ENTITY_ID): cv.entity_id,
+        vol.Optional(ATTR_ENTITY_ID): cv.entity_id,
     }
 )
 
@@ -73,20 +73,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             )
 
     async def async_upload_weather(call: ServiceCall) -> None:
-        entity_id = call.data[ATTR_ENTITY_ID]
-        if not str(entity_id).startswith("weather."):
-            raise HomeAssistantError("entity_id must be a weather entity")
+        entity_id = call.data.get(ATTR_ENTITY_ID)
         for device in devices_from_ids(hass, call.data[CONF_DEVICE_ID]):
             try:
-                png, _, _ = await async_generate_weather_png(
-                    hass, device, entity_id
-                )
+                await async_push_weather(hass, device, entity_id)
             except WeatherError as err:
                 raise HomeAssistantError(str(err)) from err
-            # Layout is already panel-sized with exact pigments.
-            await device.async_upload(
-                png, mode="nearest", fit="stretch", background=(255, 255, 255)
-            )
 
     hass.services.async_register(
         DOMAIN, SERVICE_UPLOAD_IMAGE, async_upload_image, schema=UPLOAD_SCHEMA

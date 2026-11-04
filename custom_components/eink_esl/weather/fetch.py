@@ -10,10 +10,10 @@ from .models import WeatherSnapshot, snapshot_from_state_and_forecast
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
-# Today + next two days under the 72h chart.
+# Today + next two days under the 48h chart.
 DEFAULT_WEATHER_DAYS = 3
-# Buffer past 72h so the rolling chart window is fully covered after "now".
-DEFAULT_WEATHER_HOURS = 96
+# Buffer past the 48h chart so the rolling window is fully covered after "now".
+DEFAULT_WEATHER_HOURS = 72
 
 
 async def _async_forecast(
@@ -71,6 +71,7 @@ async def async_fetch_weather_snapshot(
     if observed is not None and getattr(observed, "tzinfo", None) is None:
         observed = dt_util.as_utc(observed)
 
+    home_location = getattr(hass.config, "location_name", None)
     return snapshot_from_state_and_forecast(
         entity_id=entity_id,
         state=state.state,
@@ -80,6 +81,7 @@ async def async_fetch_weather_snapshot(
         observed_at=observed,
         max_days=max_days,
         max_hours=max_hours,
+        home_location=str(home_location) if home_location else None,
     )
 
 

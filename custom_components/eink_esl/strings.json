@@ -40,11 +40,22 @@
     "step": {
       "init": {
         "title": "E-Ink ESL options",
-        "description": "Panel model for {address}.",
+        "description": "Panel and display mode for {address}.",
         "data": {
-          "panel_id": "Panel"
+          "panel_id": "Panel",
+          "display_mode": "Display mode",
+          "weather_entity_id": "Weather entity",
+          "weather_hours": "Automatic refresh hours"
+        },
+        "data_description": {
+          "display_mode": "Image keeps a static upload. Weather renders a card and can refresh on the hour.",
+          "weather_entity_id": "Required when display mode is Weather.",
+          "weather_hours": "Local clock hours (for example 06:00 and 12:00). Leave empty for manual refresh only."
         }
       }
+    },
+    "error": {
+      "weather_entity_required": "Choose a weather entity when display mode is Weather"
     }
   },
   "services": {
@@ -68,11 +79,11 @@
     },
     "upload_weather": {
       "name": "Upload weather",
-      "description": "Render current weather (plus a 5-day strip) and transfer it to an e-ink shelf label.",
+      "description": "Render current weather (plus a multi-day strip) and transfer it to an e-ink shelf label. Uses the label's configured weather entity when entity_id is omitted.",
       "fields": {
         "entity_id": {
           "name": "Weather entity",
-          "description": "Home Assistant weather entity to render (for example weather.forecast_home)."
+          "description": "Home Assistant weather entity to render (for example weather.home). Optional when the label already has a weather entity configured."
         }
       }
     }

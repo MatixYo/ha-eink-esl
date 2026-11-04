@@ -10,7 +10,18 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
-from .const import DOMAIN
+from .const import (
+    CONF_DISPLAY_MODE,
+    CONF_WEATHER_ENTITY_ID,
+    CONF_WEATHER_HOURS,
+    DISPLAY_MODE_IMAGE,
+    DOMAIN,
+)
+from .display_mode import (
+    normalize_display_mode,
+    normalize_weather_entity_id,
+    normalize_weather_hours,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,6 +68,36 @@ async def async_get_slot(
     return slot if isinstance(slot, dict) and slot.get("content_b64") else None
 
 
+def _coerce_slot_display_fields(
+    *,
+    previous: dict[str, Any],
+    display_mode: str | None,
+    weather_entity_id: str | None,
+    weather_hours: list[int] | None,
+) -> dict[str, Any]:
+    """Resolve display-zone fields, keeping previous values when omitted."""
+    mode = (
+        normalize_display_mode(display_mode)
+        if display_mode is not None
+        else normalize_display_mode(
+            previous.get(CONF_DISPLAY_MODE, DISPLAY_MODE_IMAGE)
+        )
+    )
+    if weather_entity_id is not None:
+        entity = normalize_weather_entity_id(weather_entity_id)
+    else:
+        entity = normalize_weather_entity_id(previous.get(CONF_WEATHER_ENTITY_ID))
+    if weather_hours is not None:
+        hours = normalize_weather_hours(weather_hours)
+    else:
+        hours = normalize_weather_hours(previous.get(CONF_WEATHER_HOURS))
+    return {
+        CONF_DISPLAY_MODE: mode,
+        CONF_WEATHER_ENTITY_ID: entity,
+        CONF_WEATHER_HOURS: hours,
+    }
+
+
 async def async_save_slot(
     hass: HomeAssistant,
     entry_id: str,
@@ -69,13 +110,21 @@ async def async_save_slot(
     background: str = "white",
     label: str = "",
     weather_entity_id: str | None = None,
+    display_mode: str | None = None,
+    weather_hours: list[int] | None = None,
 ) -> dict[str, Any]:
     """Persist a panel-sized PNG + encode settings for ``entry_id``."""
     data = await async_load_data(hass)
     previous = data.get("slots", {}).get(entry_id) or {}
-    weather = weather_entity_id
-    if weather is None and isinstance(previous, dict):
-        weather = previous.get("weather_entity_id")
+    if not isinstance(previous, dict):
+        previous = {}
+
+    display = _coerce_slot_display_fields(
+        previous=previous,
+        display_mode=display_mode,
+        weather_entity_id=weather_entity_id,
+        weather_hours=weather_hours,
+    )
 
     slot = {
         "content_b64": base64.b64encode(png_bytes).decode("ascii"),
@@ -86,7 +135,7 @@ async def async_save_slot(
         "mode": mode,
         "background": background,
         "label": label or previous.get("label", ""),
-        "weather_entity_id": weather,
+        **display,
         "saved_at": datetime.now(tz=UTC).isoformat(),
     }
     data.setdefault("slots", {})[entry_id] = slot
@@ -108,6 +157,8 @@ async def async_save_slot_meta(
     *,
     weather_entity_id: str | None = None,
     label: str | None = None,
+    display_mode: str | None = None,
+    weather_hours: list[int] | None = None,
 ) -> None:
     """Update non-image fields without replacing the PNG."""
     data = await async_load_data(hass)
@@ -123,11 +174,19 @@ async def async_save_slot_meta(
             "mode": "nearest",
             "background": "white",
             "label": "",
-            "weather_entity_id": None,
+            CONF_DISPLAY_MODE: DISPLAY_MODE_IMAGE,
+            CONF_WEATHER_ENTITY_ID: None,
+            CONF_WEATHER_HOURS: [],
         }
         slots[entry_id] = slot
-    if weather_entity_id is not None:
-        slot["weather_entity_id"] = weather_entity_id
+
+    display = _coerce_slot_display_fields(
+        previous=slot,
+        display_mode=display_mode,
+        weather_entity_id=weather_entity_id,
+        weather_hours=weather_hours,
+    )
+    slot.update(display)
     if label is not None:
         slot["label"] = label
     slot["saved_at"] = datetime.now(tz=UTC).isoformat()
@@ -144,7 +203,13 @@ def slot_to_api_payload(slot: dict[str, Any]) -> dict[str, Any]:
         "mode": slot.get("mode", "nearest"),
         "background": slot.get("background", "white"),
         "label": slot.get("label") or "",
-        "weather_entity_id": slot.get("weather_entity_id"),
+        CONF_DISPLAY_MODE: normalize_display_mode(
+            slot.get(CONF_DISPLAY_MODE, DISPLAY_MODE_IMAGE)
+        ),
+        CONF_WEATHER_ENTITY_ID: normalize_weather_entity_id(
+            slot.get(CONF_WEATHER_ENTITY_ID)
+        ),
+        CONF_WEATHER_HOURS: normalize_weather_hours(slot.get(CONF_WEATHER_HOURS)),
         "saved_at": slot.get("saved_at"),
         "content_type": slot.get("content_type", "image/png"),
         "content": slot.get("content_b64", ""),

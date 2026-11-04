@@ -114,6 +114,51 @@ def hourly_forecast_from_mapping(entry: dict[str, Any]) -> HourlyForecast:
     )
 
 
+# met.no / OpenWeather default entity titles — not a place name for the card.
+_GENERIC_LOCATION_NAMES = frozenset(
+    {
+        "forecast home",
+        "home",
+        "weather",
+        "forecast",
+        "weather forecast",
+        "home weather",
+    }
+)
+
+
+def resolve_location_name(
+    *,
+    friendly_name: str | None,
+    entity_id: str,
+    home_location: str | None = None,
+) -> str | None:
+    """Pick a city-like label for the card header.
+
+    Prefers HA's configured location when the weather entity is still named
+    something generic like ``Forecast Home``.
+    """
+    home = (home_location or "").strip() or None
+    friendly = (friendly_name or "").strip() or None
+    if friendly:
+        key = friendly.casefold()
+        if key not in _GENERIC_LOCATION_NAMES and not key.startswith("forecast "):
+            return friendly
+        if home:
+            return home
+        # ``Forecast Foo`` → ``Foo`` when no home location is configured.
+        if key.startswith("forecast ") and len(friendly) > 9:
+            trimmed = friendly[9:].strip()
+            if trimmed and trimmed.casefold() not in _GENERIC_LOCATION_NAMES:
+                return trimmed
+        return friendly
+    if home:
+        return home
+    if entity_id.startswith("weather."):
+        return entity_id.removeprefix("weather.").replace("_", " ").title()
+    return None
+
+
 def snapshot_from_state_and_forecast(
     *,
     entity_id: str,
@@ -124,6 +169,7 @@ def snapshot_from_state_and_forecast(
     observed_at: datetime | None = None,
     max_days: int = 4,
     max_hours: int = 72,
+    home_location: str | None = None,
 ) -> WeatherSnapshot:
     """Assemble a snapshot from entity state attrs + forecast rows."""
     condition = state if state not in ("unknown", "unavailable", "") else None
@@ -136,10 +182,14 @@ def snapshot_from_state_and_forecast(
         for row in (forecast_hours or [])[: max(0, max_hours)]
     )
     friendly = attributes.get("friendly_name")
-    location_name = str(friendly).strip() if friendly else None
+    location_name = resolve_location_name(
+        friendly_name=str(friendly).strip() if friendly else None,
+        entity_id=entity_id,
+        home_location=home_location,
+    )
     return WeatherSnapshot(
         entity_id=entity_id,
-        location_name=location_name or None,
+        location_name=location_name,
         condition=condition,
         temperature=_as_float(attributes.get("temperature")),
         humidity=_as_float(attributes.get("humidity")),

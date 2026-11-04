@@ -6,7 +6,7 @@ Home Assistant custom integration for **electronic shelf labels (ESL)** with e-i
 |---|---|
 | **Domain** | `eink_esl` |
 | **HACS** | Custom repository → **Integration** |
-| **Version** | 0.1.38 |
+| **Version** | 0.1.40 |
 | **Transport** | Bluetooth Low Energy via Home Assistant Bluetooth |
 
 ## Features
@@ -15,8 +15,8 @@ Home Assistant custom integration for **electronic shelf labels (ESL)** with e-i
 - Connect → transfer image → **disconnect** (tag LED turns off)
 - Battery % sensor from BLE advertisements
 - Services: `eink_esl.upload_image`, `eink_esl.upload_weather`
-- Sidebar panel **E-Ink ESL** (image or weather preview, send)
-- Bluetooth discovery + manual address; panel model in options
+- Sidebar panel **E-Ink ESL** with **Image | Weather** zones (preview, send, optional hourly refresh)
+- Bluetooth discovery + manual address; panel model / display mode in options
 
 ## Installation (HACS)
 
@@ -24,13 +24,16 @@ Home Assistant custom integration for **electronic shelf labels (ESL)** with e-i
 2. Download **E-Ink ESL**, then **restart Home Assistant**.
 3. Settings → Devices & services → **Add integration** → **E-Ink ESL**.
 4. Pick a discovered tag (or enter the MAC), then choose the panel model (default `bwry-350`).
-5. Change the panel later via the integration **Configure** options.
+5. Change panel model, display mode (Image / Weather), weather entity, and refresh hours via **Configure**.
 
 Wake the label so it advertises if it does not appear in discovery. Buttonless tags sleep between ads; upload waits up to **30 seconds** for the next advertisement before connecting.
 
 ### Sidebar panel
 
-Open **E-Ink ESL** in the HA sidebar: choose a label, drop an image, **Send**.
+Open **E-Ink ESL** in the HA sidebar: choose a label, then **Image** or **Weather**.
+
+- **Image** — drop a file, adjust fit/color, **Send**
+- **Weather** — pick a `weather.*` entity, optional auto-refresh hours (`6, 12`), **Preview**, **Send now**
 
 ### Service
 
@@ -39,9 +42,9 @@ From automations or Developer Tools (target the ESL **device**):
 | Service | Fields |
 |---------|--------|
 | `eink_esl.upload_image` | `image`: base64 / data URL, or a path under `/config`; optional `fit`, `mode` |
-| `eink_esl.upload_weather` | `entity_id`: a `weather.*` entity (current + 5-day BWYR layout) |
+| `eink_esl.upload_weather` | optional `entity_id` (`weather.*`); uses the label’s configured entity when omitted |
 
-In the sidebar: pick a weather entity → **Generate weather** (fills Preview) → **Send**.
+Scheduled weather refreshes (full clock hours) call the same path as **Send now**.
 
 The last Preview/sent frame per label is stored in **Home Assistant** (`.storage/eink_esl.slots`), so any browser restores the same image for that device.
 

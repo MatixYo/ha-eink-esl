@@ -51,6 +51,11 @@ class EinkEslPanel extends HTMLElement {
     this._weatherEntityId = null;
     this._weatherListKeyCache = "";
     this._generatingWeather = false;
+    this._sendingWeather = false;
+    this._displayMode = "image";
+    this._weatherHours = [];
+    this._hoursTimer = null;
+    this._savingDisplay = false;
     this._fileLabel = "";
     this._restoringSlot = false;
     this._restoredForDevice = null;
@@ -71,6 +76,8 @@ class EinkEslPanel extends HTMLElement {
   disconnectedCallback() {
     window.clearTimeout(this._previewTimer);
     this._previewTimer = null;
+    window.clearTimeout(this._hoursTimer);
+    this._hoursTimer = null;
     if (this._previewAbort) {
       this._previewAbort.abort();
       this._previewAbort = null;
@@ -289,6 +296,30 @@ class EinkEslPanel extends HTMLElement {
           text-align: center;
           color: var(--secondary-text-color);
         }
+        .mode-toggle {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 6px;
+          margin-top: 12px;
+        }
+        .mode-toggle button {
+          width: 100%;
+        }
+        .mode-toggle button.is-active {
+          background: var(--primary-color);
+          color: var(--text-primary-color, #fff);
+          border-color: transparent;
+        }
+        .zone[hidden] { display: none !important; }
+        input[type="text"] {
+          width: 100%;
+          border: 1px solid var(--divider-color);
+          background: var(--card-background-color);
+          color: var(--primary-text-color);
+          border-radius: 4px;
+          padding: 7px 8px;
+          font: inherit;
+        }
       </style>
       <div class="wrap">
         <header>
@@ -305,45 +336,68 @@ class EinkEslPanel extends HTMLElement {
               <select id="device"></select>
             </label>
             <p class="field-hint" id="panel-size"></p>
-            <div class="drop">
-              <input id="file" type="file" accept="image/*" />
-              <strong>Drop image</strong>
-              <span id="file-label"></span>
+            <div class="mode-toggle" role="group" aria-label="Display mode">
+              <button type="button" id="mode-image" class="is-active">Image</button>
+              <button type="button" id="mode-weather">Weather</button>
             </div>
-            <label>
-              Weather
-              <select id="weather"></select>
-            </label>
-            <div class="row">
-              <button type="button" id="generate-weather" disabled>
-                Generate weather
-              </button>
+            <div class="zone" id="zone-image">
+              <div class="drop">
+                <input id="file" type="file" accept="image/*" />
+                <strong>Drop image</strong>
+                <span id="file-label"></span>
+              </div>
+              <label>
+                Fit
+                <select id="fit">
+                  <option value="contain">Fit</option>
+                  <option value="cover">Fill</option>
+                  <option value="stretch">Stretch</option>
+                </select>
+              </label>
+              <label>
+                Background
+                <select id="background">
+                  <option value="white">White</option>
+                  <option value="black">Black</option>
+                </select>
+              </label>
+              <label>
+                Color
+                <select id="mode">
+                  <option value="nearest">Nearest</option>
+                  <option value="floyd-steinberg" selected>Dither</option>
+                </select>
+              </label>
+              <div class="row">
+                <button type="button" id="clear-image">Clear</button>
+              </div>
             </div>
-            <p class="field-hint">
-              Generates a layout into Preview. Send uploads it like any image.
-            </p>
-            <label>
-              Fit
-              <select id="fit">
-                <option value="contain">Fit</option>
-                <option value="cover">Fill</option>
-                <option value="stretch">Stretch</option>
-              </select>
-            </label>
-            <label>
-              Background
-              <select id="background">
-                <option value="white">White</option>
-                <option value="black">Black</option>
-              </select>
-            </label>
-            <label>
-              Color
-              <select id="mode">
-                <option value="nearest">Nearest</option>
-                <option value="floyd-steinberg" selected>Dither</option>
-              </select>
-            </label>
+            <div class="zone" id="zone-weather" hidden>
+              <label>
+                Weather entity
+                <select id="weather"></select>
+              </label>
+              <label>
+                Auto refresh hours
+                <input
+                  id="weather-hours"
+                  type="text"
+                  placeholder="e.g. 6, 12"
+                  autocomplete="off"
+                />
+              </label>
+              <p class="field-hint">
+                Local clock hours (0–23). Empty = manual only. Saved to the label.
+              </p>
+              <div class="row">
+                <button type="button" id="generate-weather" disabled>
+                  Preview
+                </button>
+                <button type="button" class="primary" id="send-weather" disabled>
+                  Send now
+                </button>
+              </div>
+            </div>
           </section>
           <section class="card">
             <div class="stage-head">
@@ -362,7 +416,7 @@ class EinkEslPanel extends HTMLElement {
             <p class="meta" id="meta"></p>
             <div class="progress" id="progress" hidden><div id="progress-bar"></div></div>
             <p class="status" id="status" role="status"></p>
-            <div class="row">
+            <div class="row" id="image-send-row">
               <button type="button" class="primary" id="send" disabled>Send</button>
             </div>
           </section>
@@ -392,15 +446,166 @@ class EinkEslPanel extends HTMLElement {
       const file = event.target.files?.[0];
       if (file) this._loadFile(file);
     });
+    root.getElementById("clear-image").addEventListener("click", () => {
+      this._clearSource();
+      this._schedulePreview();
+      this._setStatus("Cleared.");
+      this._updateActions();
+    });
+    root.getElementById("mode-image").addEventListener("click", () => {
+      void this._setDisplayMode("image");
+    });
+    root.getElementById("mode-weather").addEventListener("click", () => {
+      void this._setDisplayMode("weather");
+    });
     root.getElementById("weather").addEventListener("change", (event) => {
       this._weatherEntityId = event.target.value || null;
-      void this._persistCurrentSlot({ image: false });
+      void this._saveDisplayOptions({ weather_entity_id: this._weatherEntityId });
       this._updateActions();
+    });
+    root.getElementById("weather-hours").addEventListener("input", (event) => {
+      window.clearTimeout(this._hoursTimer);
+      const raw = event.target.value;
+      this._hoursTimer = window.setTimeout(() => {
+        this._weatherHours = this._parseHoursInput(raw);
+        void this._saveDisplayOptions({ weather_hours: this._weatherHours });
+      }, 600);
     });
     root
       .getElementById("generate-weather")
       .addEventListener("click", () => void this._generateWeather());
+    root
+      .getElementById("send-weather")
+      .addEventListener("click", () => void this._sendWeather());
     root.getElementById("send").addEventListener("click", () => void this._send());
+  }
+
+  _parseHoursInput(raw) {
+    if (!raw || !String(raw).trim()) return [];
+    const hours = new Set();
+    for (const part of String(raw).replace(/;/g, ",").split(",")) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const hour = Number.parseInt(trimmed, 10);
+      if (Number.isInteger(hour) && hour >= 0 && hour <= 23) hours.add(hour);
+    }
+    return [...hours].sort((a, b) => a - b);
+  }
+
+  _formatHoursInput(hours) {
+    return (hours || []).join(", ");
+  }
+
+  _applyDisplayModeUi() {
+    const root = this.shadowRoot;
+    if (!root) return;
+    const isWeather = this._displayMode === "weather";
+    root.getElementById("zone-image")?.toggleAttribute("hidden", isWeather);
+    root.getElementById("zone-weather")?.toggleAttribute("hidden", !isWeather);
+    root.getElementById("image-send-row")?.toggleAttribute("hidden", isWeather);
+    root.getElementById("mode-image")?.classList.toggle("is-active", !isWeather);
+    root.getElementById("mode-weather")?.classList.toggle("is-active", isWeather);
+    const hoursInput = root.getElementById("weather-hours");
+    if (hoursInput && document.activeElement !== hoursInput) {
+      hoursInput.value = this._formatHoursInput(this._weatherHours);
+    }
+    this._updateActions();
+  }
+
+  async _loadDisplayOptions(deviceId) {
+    if (!this._hass || !deviceId) return;
+    try {
+      const response = await this._hass.fetchWithAuth(
+        `/api/eink_esl/display?device_id=${encodeURIComponent(deviceId)}`
+      );
+      if (!response.ok) return;
+      const data = await response.json();
+      this._displayMode =
+        data.display_mode === "weather" ? "weather" : "image";
+      if (data.weather_entity_id) {
+        this._weatherEntityId = data.weather_entity_id;
+      }
+      this._weatherHours = Array.isArray(data.weather_hours)
+        ? data.weather_hours.map((h) => Number(h)).filter((h) => h >= 0 && h <= 23)
+        : [];
+      this._applyDisplayModeUi();
+      this._refreshWeatherEntities();
+    } catch {
+      /* keep previous UI */
+    }
+  }
+
+  async _saveDisplayOptions(patch) {
+    if (!this._hass || !this._deviceId || this._savingDisplay) return false;
+    this._savingDisplay = true;
+    try {
+      const body = {
+        device_id: this._deviceId,
+        ...patch,
+      };
+      const response = await this._hass.fetchWithAuth("/api/eink_esl/display", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        let detail = `Options HTTP ${response.status}`;
+        try {
+          const errBody = await response.json();
+          if (errBody?.message) detail = errBody.message;
+        } catch {
+          /* ignore */
+        }
+        this._setStatus(detail);
+        return false;
+      }
+      const data = await response.json();
+      this._displayMode =
+        data.display_mode === "weather" ? "weather" : "image";
+      this._weatherEntityId = data.weather_entity_id || this._weatherEntityId;
+      this._weatherHours = Array.isArray(data.weather_hours)
+        ? data.weather_hours
+        : this._weatherHours;
+      this._applyDisplayModeUi();
+      return true;
+    } catch (error) {
+      this._setStatus(error?.message || String(error));
+      return false;
+    } finally {
+      this._savingDisplay = false;
+      this._updateActions();
+    }
+  }
+
+  async _setDisplayMode(mode) {
+    if (mode === this._displayMode) {
+      this._applyDisplayModeUi();
+      return;
+    }
+    if (mode === "weather") {
+      this._refreshWeatherEntities();
+      if (!this._weatherEntityId) {
+        const list = this._weatherEntities();
+        this._weatherEntityId = list[0] || null;
+        const select = this.shadowRoot.getElementById("weather");
+        if (select && this._weatherEntityId) select.value = this._weatherEntityId;
+      }
+      if (!this._weatherEntityId) {
+        this._displayMode = "weather";
+        this._applyDisplayModeUi();
+        this._setStatus("No weather entities in Home Assistant.");
+        return;
+      }
+      const ok = await this._saveDisplayOptions({
+        display_mode: "weather",
+        weather_entity_id: this._weatherEntityId,
+        weather_hours: this._weatherHours,
+      });
+      if (ok) this._setStatus("Weather mode — preview or Send now.");
+      return;
+    }
+    const ok = await this._saveDisplayOptions({ display_mode: "image" });
+    if (ok) this._setStatus("Image mode.");
   }
 
   /**
@@ -417,6 +622,8 @@ class EinkEslPanel extends HTMLElement {
     const body = {
       device_id: this._deviceId,
       weather_entity_id: this._weatherEntityId || null,
+      display_mode: this._displayMode,
+      weather_hours: this._weatherHours,
       label: this._fileLabel || "",
     };
     if (image && this._source) {
@@ -473,6 +680,7 @@ class EinkEslPanel extends HTMLElement {
     this._updateActions();
     this._updateDeviceTitle();
     this._updatePanelSizeHint();
+    await this._loadDisplayOptions(nextId);
     await this._restoreSlotForDevice(nextId);
     this._updateActions();
   }
@@ -489,17 +697,23 @@ class EinkEslPanel extends HTMLElement {
         return;
       }
       const slot = await response.json();
+      // Config-entry options (loaded earlier) own mode/hours; slot fills entity if needed.
       const weatherId = slot.weather_entity_id;
-      if (weatherId) {
+      if (weatherId && !this._weatherEntityId) {
         this._weatherEntityId = weatherId;
+      }
+      if (this._weatherEntityId) {
         const weatherSelect = this.shadowRoot.getElementById("weather");
         if (
           weatherSelect &&
-          [...weatherSelect.options].some((o) => o.value === weatherId)
+          [...weatherSelect.options].some(
+            (o) => o.value === this._weatherEntityId
+          )
         ) {
-          weatherSelect.value = weatherId;
+          weatherSelect.value = this._weatherEntityId;
         }
       }
+      this._applyDisplayModeUi();
       if (slot.empty || !slot.content) {
         this._schedulePreview();
         return;
@@ -689,13 +903,16 @@ class EinkEslPanel extends HTMLElement {
     this._updatePanelSizeHint();
     this._updateActions();
 
-    // First paint or label switch: restore cached frame for that device.
+    // First paint or label switch: restore options + cached frame.
     if (
       this._deviceId &&
       (deviceChanged || this._restoredForDevice !== this._deviceId)
     ) {
       this._restoredForDevice = this._deviceId;
-      void this._restoreSlotForDevice(this._deviceId);
+      void (async () => {
+        await this._loadDisplayOptions(this._deviceId);
+        await this._restoreSlotForDevice(this._deviceId);
+      })();
       return;
     }
 
@@ -869,11 +1086,55 @@ class EinkEslPanel extends HTMLElement {
         result.height,
         this._weatherEntityId
       );
-      this._setStatus("Weather ready — review Preview, then Send.");
+      this._setStatus("Weather ready — review Preview, then Send now.");
     } catch (error) {
       this._setStatus(error?.message || String(error));
     } finally {
       this._generatingWeather = false;
+      this._updateActions();
+    }
+  }
+
+  async _sendWeather() {
+    if (
+      !this._hass ||
+      !this._deviceId ||
+      !this._weatherEntityId ||
+      this._busy ||
+      this._generatingWeather ||
+      this._sendingWeather
+    ) {
+      return;
+    }
+    this._sendingWeather = true;
+    this._sendGeneration += 1;
+    const generation = this._sendGeneration;
+    this._setBusy(true);
+    this._showProgressBusy();
+    this._setStatus("Sending weather…");
+    try {
+      await this._hass.callService("eink_esl", "upload_weather", {
+        device_id: this._deviceId,
+        entity_id: this._weatherEntityId,
+      });
+      if (generation !== this._sendGeneration) return;
+      this._setStatus("Sent.");
+      // Refresh preview from slot after BLE transfer caches the frame.
+      await this._restoreSlotForDevice(this._deviceId);
+    } catch (error) {
+      if (generation !== this._sendGeneration) return;
+      const message = error?.message || String(error);
+      if (/transfer cancelled/i.test(message)) {
+        this._setStatus("Cancelled.");
+      } else {
+        this._setStatus(message);
+      }
+    } finally {
+      this._sendingWeather = false;
+      if (generation === this._sendGeneration) {
+        this._setBusy(false);
+        window.setTimeout(() => this._hideProgress(), 800);
+      }
       this._updateActions();
     }
   }
@@ -1184,29 +1445,50 @@ class EinkEslPanel extends HTMLElement {
 
   _updateActions() {
     const root = this.shadowRoot;
+    if (!root) return;
+    const isWeather = this._displayMode === "weather";
     const send = root.getElementById("send");
     // Keep Send clickable while busy so a second press aborts the in-flight upload.
     const canSend =
+      !isWeather &&
       Boolean(this._deviceId) &&
       Boolean(this._source) &&
       !this._previewing &&
-      !this._generatingWeather;
-    send.disabled = !canSend;
-    send.textContent = this._busy ? "Abort & send…" : "Send";
+      !this._generatingWeather &&
+      !this._sendingWeather;
+    if (send) {
+      send.disabled = !canSend;
+      send.textContent = this._busy ? "Abort & send…" : "Send";
+    }
 
     const generate = root.getElementById("generate-weather");
     if (generate) {
       generate.disabled =
         this._busy ||
         this._generatingWeather ||
+        this._sendingWeather ||
         !this._deviceId ||
         !this._weatherEntityId;
-      generate.textContent = this._generatingWeather
-        ? "Generating…"
-        : "Generate weather";
+      generate.textContent = this._generatingWeather ? "Previewing…" : "Preview";
     }
 
-    const locked = this._busy || this._generatingWeather;
+    const sendWeather = root.getElementById("send-weather");
+    if (sendWeather) {
+      sendWeather.disabled =
+        this._busy ||
+        this._generatingWeather ||
+        this._sendingWeather ||
+        !this._deviceId ||
+        !this._weatherEntityId;
+      sendWeather.textContent = this._sendingWeather
+        ? "Sending…"
+        : this._busy
+          ? "Abort & send…"
+          : "Send now";
+    }
+
+    const locked =
+      this._busy || this._generatingWeather || this._sendingWeather;
     for (const id of [
       "device",
       "fit",
@@ -1214,6 +1496,10 @@ class EinkEslPanel extends HTMLElement {
       "mode",
       "file",
       "weather",
+      "weather-hours",
+      "clear-image",
+      "mode-image",
+      "mode-weather",
     ]) {
       const el = root.getElementById(id);
       if (el) el.disabled = locked;

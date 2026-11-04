@@ -68,9 +68,9 @@ from custom_components.eink_esl.weather.render import (  # noqa: E402
 
 
 def _sample_snapshot() -> WeatherSnapshot:
-    """Realistic-ish met.no sample covering a full 72h window from ``now``."""
-    # observed_at is 11:00 UTC — generate from 00:00 that day through +96h
-    # so the rolling 72h chart (from 11:00) is fully populated to the end.
+    """Realistic-ish met.no sample covering a full 48h chart window from ``now``."""
+    # observed_at is 11:00 UTC — generate from 00:00 that day through +72h
+    # so the rolling 48h chart (from 11:00) is fully populated to the end.
     start = datetime(2026, 10, 25, 0, 0, tzinfo=timezone.utc)
     hours = tuple(
         HourlyForecast(
@@ -99,7 +99,7 @@ def _sample_snapshot() -> WeatherSnapshot:
             wind_bearing=170 + (i % 24) * 4,
             cloud_coverage=95.0 if i < 20 else 45.0,
         )
-        for i in range(96)
+        for i in range(72)
     )
     return WeatherSnapshot(
         entity_id="weather.forecast_home",

@@ -19,14 +19,46 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
-from .const import CONF_PANEL_ID, DOMAIN
+from .const import (
+    CONF_DISPLAY_MODE,
+    CONF_PANEL_ID,
+    CONF_WEATHER_ENTITY_ID,
+    CONF_WEATHER_HOURS,
+    DISPLAY_MODE_IMAGE,
+    DISPLAY_MODE_WEATHER,
+    DOMAIN,
+)
 from .discovery import discovery_title, is_esl_candidate
+from .display_mode import (
+    merge_options_user_input,
+    migrate_entry_options,
+    normalize_display_mode,
+    normalize_weather_entity_id,
+    normalize_weather_hours,
+    validate_display_options,
+)
 from .protocol import DEFAULT_PANEL_ID, PANELS
 
 MANUAL_ENTRY = "__manual__"
 
 PANEL_CHOICES = {panel.id: panel.label for panel in PANELS}
+
+DISPLAY_MODE_OPTIONS = [
+    {"value": DISPLAY_MODE_IMAGE, "label": "Image"},
+    {"value": DISPLAY_MODE_WEATHER, "label": "Weather"},
+]
+
+HOUR_OPTIONS = [
+    {"value": str(hour), "label": f"{hour:02d}:00"} for hour in range(24)
+]
 
 
 def _panel_schema(default: str = DEFAULT_PANEL_ID) -> vol.Schema:
@@ -35,6 +67,47 @@ def _panel_schema(default: str = DEFAULT_PANEL_ID) -> vol.Schema:
             vol.Required(CONF_PANEL_ID, default=default): vol.In(PANEL_CHOICES),
         }
     )
+
+
+def _options_schema(
+    *,
+    panel_id: str,
+    display_mode: str,
+    weather_entity_id: str | None,
+    weather_hours: list[int],
+) -> vol.Schema:
+    """Build the Configure form (panel + display zone + weather schedule)."""
+    entity_key: Any
+    if weather_entity_id:
+        entity_key = vol.Optional(
+            CONF_WEATHER_ENTITY_ID, default=weather_entity_id
+        )
+    else:
+        entity_key = vol.Optional(CONF_WEATHER_ENTITY_ID)
+
+    fields: dict[Any, Any] = {
+        vol.Required(CONF_PANEL_ID, default=panel_id): vol.In(PANEL_CHOICES),
+        vol.Required(
+            CONF_DISPLAY_MODE, default=display_mode
+        ): SelectSelector(
+            SelectSelectorConfig(
+                options=DISPLAY_MODE_OPTIONS,
+                mode=SelectSelectorMode.LIST,
+            )
+        ),
+        entity_key: EntitySelector(EntitySelectorConfig(domain="weather")),
+        vol.Optional(
+            CONF_WEATHER_HOURS,
+            default=[str(hour) for hour in weather_hours],
+        ): SelectSelector(
+            SelectSelectorConfig(
+                options=HOUR_OPTIONS,
+                multiple=True,
+                mode=SelectSelectorMode.DROPDOWN,
+            )
+        ),
+    }
+    return vol.Schema(fields)
 
 
 class EinkEslConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -50,7 +123,7 @@ class EinkEslConfigFlow(ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> EinkEslOptionsFlow:
-        """Return the options flow for panel selection."""
+        """Return the options flow for panel / display mode."""
         return EinkEslOptionsFlow()
 
     async def async_step_bluetooth(
@@ -165,7 +238,10 @@ class EinkEslConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_create_entry(
                 title=title,
                 data={CONF_ADDRESS: self._address},
-                options={CONF_PANEL_ID: panel_id},
+                options=migrate_entry_options(
+                    {CONF_PANEL_ID: panel_id},
+                    default_panel_id=DEFAULT_PANEL_ID,
+                ),
             )
 
         return self.async_show_form(
@@ -176,25 +252,58 @@ class EinkEslConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class EinkEslOptionsFlow(OptionsFlow):
-    """Options flow to change the panel model for an existing label."""
+    """Options flow: panel model, display mode, weather entity and hours."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Manage panel model."""
+        """Manage panel + display zone settings."""
         entry = self.config_entry
-        current = entry.options.get(
-            CONF_PANEL_ID, entry.data.get(CONF_PANEL_ID, DEFAULT_PANEL_ID)
+        current = migrate_entry_options(
+            dict(entry.options),
+            dict(entry.data),
+            default_panel_id=DEFAULT_PANEL_ID,
         )
+        errors: dict[str, str] = {}
+
         if user_input is not None:
-            return self.async_create_entry(
-                title="",
-                data={CONF_PANEL_ID: user_input[CONF_PANEL_ID]},
+            merged = merge_options_user_input(
+                dict(entry.options),
+                user_input,
+                dict(entry.data),
+                default_panel_id=DEFAULT_PANEL_ID,
             )
+            error_key = validate_display_options(merged)
+            if error_key is None:
+                return self.async_create_entry(title="", data=merged)
+            errors["base"] = error_key
+            # Re-show with the user's attempted values.
+            current = merged
+
+        panel_id = str(
+            current.get(
+                CONF_PANEL_ID,
+                entry.data.get(CONF_PANEL_ID, DEFAULT_PANEL_ID),
+            )
+        )
+        if panel_id not in PANEL_CHOICES:
+            panel_id = DEFAULT_PANEL_ID
 
         return self.async_show_form(
             step_id="init",
-            data_schema=_panel_schema(default=current),
+            data_schema=_options_schema(
+                panel_id=panel_id,
+                display_mode=normalize_display_mode(
+                    current.get(CONF_DISPLAY_MODE)
+                ),
+                weather_entity_id=normalize_weather_entity_id(
+                    current.get(CONF_WEATHER_ENTITY_ID)
+                ),
+                weather_hours=normalize_weather_hours(
+                    current.get(CONF_WEATHER_HOURS)
+                ),
+            ),
+            errors=errors,
             description_placeholders={
                 "address": entry.data.get(CONF_ADDRESS, ""),
             },

@@ -1,7 +1,7 @@
 """ICM-style weather card for ESL panels (PL/EN).
 
 Fridge panel (~3.5″) that may refresh only twice a day: the chart still shows
-a full hourly 72h outlook (like ICM). Refresh cadence only decides how often
+a full hourly 48h outlook (like ICM; matches met.no hourly precip). Refresh cadence only decides how often
 the PNG is regenerated — not how coarse the forecast should look.
 
 Layout is box-based (exclusive rects, CSS-like bands/columns) so labels, scales,
@@ -48,7 +48,9 @@ from .models import DayForecast, HourlyForecast, WeatherSnapshot
 
 _FALLBACK_TZ = ZoneInfo("UTC")
 _DAY_COLUMNS = 3
-_CHART_HOURS = 72
+# Met.no hourly precip (`next_1_hours`) typically ends ~48–60h; keep the plot
+# aligned with that so empty mm tails do not pad the chart.
+_CHART_HOURS = 48
 _GRID_HOURS = 12  # white vertical lines on the plot
 _LABEL_HOURS = 6  # clock labels under the axis (``12``, ``18``, …)
 _DOT_HOURS = 3  # black axis dots
@@ -130,7 +132,7 @@ def render_weather_png(
     image = Image.new("RGB", (width, height), WHITE)
     draw = ImageDraw.Draw(image)
 
-    # Compact header + 3-day strip; chart (72h) takes the middle remainder.
+    # Compact header + 3-day strip; chart (48h) takes the middle remainder.
     header_h = max(52, min(58, height * 30 // 100))
     days_h = max(42, min(48, height * 25 // 100))
     chart_h = height - header_h - days_h
@@ -440,31 +442,6 @@ def _draw_icm_chart(
     body_h = max(8, box.h - tick_h)
     body_box, tick_box = box.split_rows([body_h, tick_h])
 
-    # Wide enough for ``-12°`` / ``°C`` — DejaVu's degree ring needs air or it
-    # reads as clipped against the yellow plot edge.
-    scale_w = 32
-    left_scale = Box(body_box.x + 1, body_box.y, scale_w - 2, body_box.h)
-    right_scale = Box(
-        body_box.right - scale_w + 1, body_box.y, scale_w - 2, body_box.h
-    )
-    plot_box = Box(
-        body_box.x + scale_w,
-        body_box.y,
-        max(8, body_box.w - scale_w * 2),
-        body_box.h,
-    )
-
-    # Yellow only behind the plot (scales / tick labels stay on white).
-    draw.rectangle(
-        (
-            plot_box.x,
-            plot_box.y,
-            plot_box.right - 1,
-            plot_box.bottom - 1,
-        ),
-        fill=YELLOW,
-    )
-
     window_end = now + timedelta(hours=_CHART_HOURS)
     dated = _hours_in_window(hours, now, window_end, tz)
     if len(dated) < 2:
@@ -482,57 +459,83 @@ def _draw_icm_chart(
 
     scale_font = load_font(11, bold=True)
     tick_font = load_font(11)
+    t_hi = f"{int(round(t_max))}°"
+    t_lo = f"{int(round(t_min))}°"
+    p_hi = _format_number(p_max)
+    # [edge][labels][8px gap][plot][8px gap][labels][edge]
+    _EDGE = 2
+    _SCALE_GAP = 4
+    left_label_w = max(
+        int(draw.textlength("°C", font=scale_font)),
+        int(draw.textlength(t_hi, font=scale_font)),
+        int(draw.textlength(t_lo, font=scale_font)),
+    )
+    right_label_w = max(
+        int(draw.textlength(precip_legend_label(lang), font=scale_font)),
+        int(draw.textlength(p_hi, font=scale_font)),
+        int(draw.textlength("0", font=scale_font)),
+    )
+    left_gutter = _EDGE + left_label_w + _SCALE_GAP
+    right_gutter = _EDGE + right_label_w + _SCALE_GAP
 
-    # Left legend/scale: temperature (°C, black).
-    _text_in(
-        draw,
-        left_scale.row(0, 11),
-        temp_legend_label(lang),
-        scale_font,
-        BLACK,
-        "lt",
+    left_scale = Box(
+        body_box.x + _EDGE, body_box.y, left_label_w, body_box.h
     )
-    _text_in(
-        draw,
-        left_scale.row(12, 12),
-        f"{int(round(t_max))}°",
-        scale_font,
-        BLACK,
-        "lt",
+    right_scale = Box(
+        body_box.right - _EDGE - right_label_w,
+        body_box.y,
+        right_label_w,
+        body_box.h,
     )
-    _text_in(
-        draw,
-        Box(left_scale.x, left_scale.bottom - 12, left_scale.w, 12),
-        f"{int(round(t_min))}°",
-        scale_font,
-        BLACK,
-        "lt",
+    plot_box = Box(
+        body_box.x + left_gutter,
+        body_box.y,
+        max(8, body_box.w - left_gutter - right_gutter),
+        body_box.h,
     )
 
-    # Right legend/scale: precip (mm, red).
+    # Yellow only behind the plot (scales / tick labels stay on white).
+    draw.rectangle(
+        (
+            plot_box.x,
+            plot_box.y,
+            plot_box.right - 1,
+            plot_box.bottom - 1,
+        ),
+        fill=YELLOW,
+    )
+
+    # Left °C: right-aligned in the label column (8px before the plot).
+    _text_in(
+        draw, left_scale.row(0, 12), temp_legend_label(lang), scale_font, BLACK, "rt"
+    )
+    _text_in(draw, left_scale.row(13, 13), t_hi, scale_font, BLACK, "rt")
     _text_in(
         draw,
-        right_scale.row(0, 11),
+        Box(left_scale.x, left_scale.bottom - 13, left_scale.w, 13),
+        t_lo,
+        scale_font,
+        BLACK,
+        "rt",
+    )
+
+    # Right mm: left-aligned in the label column (8px after the plot).
+    _text_in(
+        draw,
+        right_scale.row(0, 12),
         precip_legend_label(lang),
         scale_font,
         RED,
-        "rt",
+        "lt",
     )
+    _text_in(draw, right_scale.row(13, 13), p_hi, scale_font, RED, "lt")
     _text_in(
         draw,
-        right_scale.row(12, 12),
-        _format_number(p_max),
-        scale_font,
-        RED,
-        "rt",
-    )
-    _text_in(
-        draw,
-        Box(right_scale.x, right_scale.bottom - 12, right_scale.w, 12),
+        Box(right_scale.x, right_scale.bottom - 13, right_scale.w, 13),
         "0",
         scale_font,
         RED,
-        "rt",
+        "lt",
     )
 
     def x_for(local: datetime) -> float:
@@ -541,7 +544,7 @@ def _draw_icm_chart(
         return plot_box.x + frac * plot_box.w
 
     def x_px(local: datetime) -> int:
-        # Clamp into the plot so the final 72h mark still gets a visible dot.
+        # Clamp into the plot so the final 48h mark still gets a visible dot.
         xi = int(round(x_for(local)))
         return max(plot_box.x, min(xi, plot_box.right - 1))
 
@@ -560,25 +563,27 @@ def _draw_icm_chart(
             (xi, plot_box.y, xi, plot_box.bottom - 1), fill=WHITE, width=1
         )
 
-    # Black axis dots every 3h (including the last 72h mark).
+    # Black axis dots every 3h (including the last 48h mark).
     for hour_offset in range(0, _CHART_HOURS + 1, _DOT_HOURS):
         local = now + timedelta(hours=hour_offset)
         _draw_round_dot(draw, x_px(local), plot_box.bottom - 2)
 
-    # Red precip bars (under the temp line).
-    bar_w = max(2, plot_box.w // 80)
+    # Red precip bars: at most one hour-slot wide with a 1px gap (no overlap).
+    hour_pitch = plot_box.w / float(_CHART_HOURS)
+    bar_w = max(1, int(hour_pitch) - 1)
     for hour, local in dated:
         amount = hour.precipitation or 0.0
         if amount <= 0.05:
             continue
         xi = x_px(local)
         bar_h = max(2, int((amount / p_max) * (plot_box.h * 0.45)))
-        half = max(1, bar_w // 2)
+        left = xi - bar_w // 2
+        right = left + bar_w - 1
         draw.rectangle(
             (
-                xi - half,
+                left,
                 plot_box.bottom - bar_h,
-                xi + half - 1,
+                right,
                 plot_box.bottom - 1,
             ),
             fill=RED,
