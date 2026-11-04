@@ -295,19 +295,40 @@ class EinkEslPanel extends HTMLElement {
           text-align: center;
           color: var(--secondary-text-color);
         }
-        .mode-toggle {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 6px;
-          margin-top: 12px;
+        .mode-tabs {
+          display: flex;
+          margin-top: 14px;
+          border-bottom: 1px solid var(--divider-color);
+          gap: 0;
         }
-        .mode-toggle button {
-          width: 100%;
+        .mode-tabs button {
+          flex: 1;
+          margin: 0;
+          border: none;
+          border-bottom: 2px solid transparent;
+          border-radius: 0;
+          background: transparent;
+          color: var(--secondary-text-color);
+          padding: 10px 8px 8px;
+          font: inherit;
+          font-weight: 600;
+          cursor: pointer;
         }
-        .mode-toggle button.is-active {
-          background: var(--primary-color);
-          color: var(--text-primary-color, #fff);
-          border-color: transparent;
+        .mode-tabs button:hover:not(:disabled):not(.is-active) {
+          color: var(--primary-text-color);
+          background: var(--secondary-background-color, rgba(0, 0, 0, 0.04));
+        }
+        .mode-tabs button.is-active {
+          color: var(--primary-color);
+          border-bottom-color: var(--primary-color);
+          background: transparent;
+        }
+        .mode-tabs button:disabled {
+          opacity: 0.45;
+          cursor: not-allowed;
+        }
+        .zone {
+          padding-top: 4px;
         }
         .zone[hidden] { display: none !important; }
         input[type="text"] {
@@ -335,11 +356,24 @@ class EinkEslPanel extends HTMLElement {
               <select id="device"></select>
             </label>
             <p class="field-hint" id="panel-size"></p>
-            <div class="mode-toggle" role="group" aria-label="Display mode">
-              <button type="button" id="mode-image" class="is-active">Image</button>
-              <button type="button" id="mode-weather">Weather</button>
+            <div class="mode-tabs" role="tablist" aria-label="Display mode">
+              <button
+                type="button"
+                role="tab"
+                id="mode-image"
+                class="is-active"
+                aria-selected="true"
+                aria-controls="zone-image"
+              >Image</button>
+              <button
+                type="button"
+                role="tab"
+                id="mode-weather"
+                aria-selected="false"
+                aria-controls="zone-weather"
+              >Weather</button>
             </div>
-            <div class="zone" id="zone-image">
+            <div class="zone" id="zone-image" role="tabpanel" aria-labelledby="mode-image">
               <div class="drop">
                 <input id="file" type="file" accept="image/*" />
                 <strong>Drop image</strong>
@@ -371,7 +405,7 @@ class EinkEslPanel extends HTMLElement {
                 <button type="button" id="clear-image">Clear</button>
               </div>
             </div>
-            <div class="zone" id="zone-weather" hidden>
+            <div class="zone" id="zone-weather" role="tabpanel" aria-labelledby="mode-weather" hidden>
               <label>
                 Weather entity
                 <select id="weather"></select>
@@ -391,7 +425,7 @@ class EinkEslPanel extends HTMLElement {
               <div class="row">
                 <button type="button" id="save-weather" disabled>Save schedule</button>
                 <button type="button" class="primary" id="send-weather" disabled>
-                  Send now
+                  Update now
                 </button>
               </div>
             </div>
@@ -515,8 +549,12 @@ class EinkEslPanel extends HTMLElement {
     root.getElementById("zone-image")?.toggleAttribute("hidden", isWeather);
     root.getElementById("zone-weather")?.toggleAttribute("hidden", !isWeather);
     root.getElementById("image-send-row")?.toggleAttribute("hidden", isWeather);
-    root.getElementById("mode-image")?.classList.toggle("is-active", !isWeather);
-    root.getElementById("mode-weather")?.classList.toggle("is-active", isWeather);
+    const tabImage = root.getElementById("mode-image");
+    const tabWeather = root.getElementById("mode-weather");
+    tabImage?.classList.toggle("is-active", !isWeather);
+    tabWeather?.classList.toggle("is-active", isWeather);
+    tabImage?.setAttribute("aria-selected", String(!isWeather));
+    tabWeather?.setAttribute("aria-selected", String(isWeather));
     const hoursInput = root.getElementById("weather-hours");
     if (hoursInput && document.activeElement !== hoursInput) {
       hoursInput.value = this._formatHoursInput(this._weatherHours);
@@ -613,7 +651,7 @@ class EinkEslPanel extends HTMLElement {
         weather_entity_id: this._weatherEntityId,
         weather_hours: this._weatherHours,
       });
-      if (ok) this._setStatus("Weather mode — preview or Send now.");
+      if (ok) this._setStatus("Weather mode — Save schedule or Update now.");
       return;
     }
     const ok = await this._saveDisplayOptions({ display_mode: "image" });
@@ -1073,14 +1111,15 @@ class EinkEslPanel extends HTMLElement {
     const generation = this._sendGeneration;
     this._setBusy(true);
     this._showProgressBusy();
-    this._setStatus("Sending weather…");
+    this._setStatus("Updating weather…");
     try {
+      // Render + BLE push (same path as the hourly schedule).
       await this._hass.callService("eink_esl", "upload_weather", {
         device_id: this._deviceId,
         entity_id: this._weatherEntityId,
       });
       if (generation !== this._sendGeneration) return;
-      this._setStatus("Sent.");
+      this._setStatus("Updated.");
       // Refresh preview from slot after BLE transfer caches the frame.
       await this._restoreSlotForDevice(this._deviceId);
     } catch (error) {
@@ -1440,10 +1479,10 @@ class EinkEslPanel extends HTMLElement {
         !this._deviceId ||
         !this._weatherEntityId;
       sendWeather.textContent = this._sendingWeather
-        ? "Sending…"
+        ? "Updating…"
         : this._busy
-          ? "Abort & send…"
-          : "Send now";
+          ? "Abort & update…"
+          : "Update now";
     }
 
     const locked = this._busy || this._sendingWeather;

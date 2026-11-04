@@ -6,7 +6,7 @@ Home Assistant custom integration for **electronic shelf labels (ESL)** with e-i
 |---|---|
 | **Domain** | `eink_esl` |
 | **HACS** | Custom repository → **Integration** |
-| **Version** | 0.1.41 |
+| **Version** | 0.1.42 |
 | **Transport** | Bluetooth Low Energy via Home Assistant Bluetooth |
 
 ## Features
@@ -33,7 +33,7 @@ Wake the label so it advertises if it does not appear in discovery. Buttonless t
 Open **E-Ink ESL** in the HA sidebar: choose a label, then **Image** or **Weather**.
 
 - **Image** — drop a file, adjust fit/color, **Send**
-- **Weather** — pick a `weather.*` entity, optional auto-refresh hours (`6, 12`), **Save schedule**, **Send now**
+- **Weather** — pick a `weather.*` entity, optional auto-refresh hours (`6, 12`), **Save schedule**, **Update now** (render + send)
 
 ### Service
 
@@ -44,7 +44,7 @@ From automations or Developer Tools (target the ESL **device**):
 | `eink_esl.upload_image` | `image`: base64 / data URL, or a path under `/config`; optional `fit`, `mode` |
 | `eink_esl.upload_weather` | optional `entity_id` (`weather.*`); uses the label’s configured entity when omitted |
 
-Scheduled weather refreshes (full clock hours) call the same path as **Send now**.
+Scheduled weather refreshes (full clock hours) call the same path as **Update now**.
 
 The last Preview/sent frame per label is stored in **Home Assistant** (`.storage/eink_esl.slots`), so any browser restores the same image for that device.
 
