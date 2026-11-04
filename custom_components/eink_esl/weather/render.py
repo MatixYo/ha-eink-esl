@@ -479,8 +479,10 @@ def _draw_icm_chart(
     t_hi = f"{int(round(t_max))}°"
     t_lo = f"{int(round(t_min))}°"
     p_hi = _format_number(p_max)
-    # [edge][labels][8px gap][plot][8px gap][labels][edge]
-    _EDGE = 2
+    # [edge][labels][gap][plot][gap][labels][edge]
+    # Extra side bezel for scale legends (°C / mm) — physical ESL frames often
+    # eat 1–3 px; left scale is inward-aligned, right scale sits near the rim.
+    _EDGE = 4
     _SCALE_GAP = 4
     left_label_w = max(
         int(draw.textlength("°C", font=scale_font)),
