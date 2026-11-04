@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.39] - 2026-11-04
+
+### Changed
+
+- Weather card: ICM-style 72h meteorogram with box layout, yellow plot fill, dual °C/mm scales, and denser hour marks
+- Header: update stamp (`akt. HH:MM, D mon`), 2×2 climate grid (rosa / wilg / ciśn / UV), tighter spacing
+- Day strip: three days, red title bars with white labels, centered icons + hi°/lo°
+
 ## [0.1.38] - 2026-10-25
 
 ### Changed

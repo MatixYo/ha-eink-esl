@@ -10,10 +10,10 @@ from .models import WeatherSnapshot, snapshot_from_state_and_forecast
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
-# Today + two more days (third optional if provider returns it).
-DEFAULT_WEATHER_DAYS = 4
-# Three calendar days of hourly points for the aligned meteorogram.
-DEFAULT_WEATHER_HOURS = 72
+# Today + next two days under the 72h chart.
+DEFAULT_WEATHER_DAYS = 3
+# Buffer past 72h so the rolling chart window is fully covered after "now".
+DEFAULT_WEATHER_HOURS = 96
 
 
 async def _async_forecast(

@@ -1,16 +1,24 @@
-"""Mini-meteorogram for ESL panels (PL/EN).
+"""ICM-style weather card for ESL panels (PL/EN).
 
-E-ink readability rules applied here:
-- Max contrast: black data on white; red only for accents/labels/precip.
-- No dither behind text — AA fringes snap hard to B/W (Bayer noise kills glyphs
-  at 384×184). Yellow is reserved for sun / rare fills, not chart backgrounds.
-- Line art + solid bars beat soft gradients (pigment, not light).
-- Edge-to-edge day strip; chart columns share the same dividers.
+Fridge panel (~3.5″) that may refresh only twice a day: the chart still shows
+a full hourly 72h outlook (like ICM). Refresh cadence only decides how often
+the PNG is regenerated — not how coarse the forecast should look.
+
+Layout is box-based (exclusive rects, CSS-like bands/columns) so labels, scales,
+and the plot never share pixels.
+
+Pigments: red = static labels, precip bars, precip scale, day title bars
+(white text on red); black = temps / temp line / axis dots; yellow = plot
+fill only (+ sun in icons); white = grid lines on the yellow plot.
+
+E-ink energy: power only while refreshing. Yellow plot fill is a bit heavier
+per update than white, but idle between refreshes is ~0; BLE dominates.
 """
 
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from io import BytesIO
 from zoneinfo import ZoneInfo
@@ -27,7 +35,11 @@ from .i18n import (
     dew_label,
     gust_label,
     humidity_label,
+    precip_legend_label,
+    pressure_label,
+    temp_legend_label,
     today_label,
+    uv_label,
     weekday_short,
     wind_label,
 )
@@ -36,6 +48,66 @@ from .models import DayForecast, HourlyForecast, WeatherSnapshot
 
 _FALLBACK_TZ = ZoneInfo("UTC")
 _DAY_COLUMNS = 3
+_CHART_HOURS = 72
+_GRID_HOURS = 12  # white vertical lines on the plot
+_LABEL_HOURS = 6  # clock labels under the axis (``12``, ``18``, …)
+_DOT_HOURS = 3  # black axis dots
+
+
+@dataclass(frozen=True, slots=True)
+class Box:
+    """Exclusive axis-aligned content box."""
+
+    x: int
+    y: int
+    w: int
+    h: int
+
+    @property
+    def right(self) -> int:
+        return self.x + self.w
+
+    @property
+    def bottom(self) -> int:
+        return self.y + self.h
+
+    def inset(
+        self, left: int = 0, top: int = 0, right: int = 0, bottom: int = 0
+    ) -> Box:
+        return Box(
+            self.x + left,
+            self.y + top,
+            max(0, self.w - left - right),
+            max(0, self.h - top - bottom),
+        )
+
+    def row(self, y: int, height: int) -> Box:
+        return Box(self.x, self.y + y, self.w, height)
+
+    def col(self, x: int, width: int) -> Box:
+        return Box(self.x + x, self.y, width, self.h)
+
+    def split_cols(self, count: int) -> list[Box]:
+        if count < 1:
+            return []
+        col_w = max(1, self.w // count)
+        boxes: list[Box] = []
+        for index in range(count):
+            x = self.x + index * col_w
+            width = col_w if index < count - 1 else self.right - x
+            boxes.append(Box(x, self.y, width, self.h))
+        return boxes
+
+    def split_rows(self, heights: list[int]) -> list[Box]:
+        """Split into stacked rows; last row absorbs leftover pixels."""
+        rows: list[Box] = []
+        y = self.y
+        for index, height in enumerate(heights):
+            if index == len(heights) - 1:
+                height = self.bottom - y
+            rows.append(Box(self.x, y, self.w, max(0, height)))
+            y += height
+        return rows
 
 
 def render_weather_png(
@@ -46,7 +118,7 @@ def render_weather_png(
     timezone: str | None = None,
     language: WeatherLang = "pl",
 ) -> bytes:
-    """Render current + 3-day precip/temp chart aligned with day cards."""
+    """Render current conditions + ICM-like 48h chart + today/tomorrow."""
     if width < 64 or height < 64:
         raise WeatherError("Panel is too small for a weather layout")
 
@@ -58,43 +130,37 @@ def render_weather_png(
     image = Image.new("RGB", (width, height), WHITE)
     draw = ImageDraw.Draw(image)
 
-    pad = max(8, min(width, height) // 24)
-    header_h = max(82, min(90, int(height * 0.46)))
-    days_h = max(44, int(height * 0.26))
-    spark_h = max(36, height - header_h - days_h)
-    if header_h + days_h + spark_h > height:
-        spark_h = max(30, height - header_h - days_h)
+    # Compact header + 3-day strip; chart (72h) takes the middle remainder.
+    header_h = max(52, min(58, height * 30 // 100))
+    days_h = max(42, min(48, height * 25 // 100))
+    chart_h = height - header_h - days_h
+    if chart_h < 48:
+        days_h = max(38, days_h - (48 - chart_h))
+        chart_h = height - header_h - days_h
+
+    root = Box(0, 0, width, height)
+    header_box, chart_box, days_box = root.split_rows([header_h, chart_h, days_h])
 
     now = _local_now(snapshot.observed_at, tz)
     days = tuple(snapshot.days[:_DAY_COLUMNS])
     day_dates = _day_dates(days, tz, now)
 
-    _draw_header(draw, snapshot, pad, header_h, width, now, language)
-
-    y_spark = header_h
-    draw.line((0, y_spark, width - 1, y_spark), fill=BLACK, width=1)
-    if spark_h >= 30 and snapshot.hours and day_dates:
-        _draw_multiday_chart(
-            draw,
-            snapshot.hours,
-            day_dates,
-            0,
-            y_spark + 1,
-            width,
-            spark_h - 1,
-            tz,
-        )
-
-    y_days = header_h + spark_h
-    draw.line((0, y_days, width - 1, y_days), fill=BLACK, width=1)
+    _draw_header(draw, snapshot, header_box, now, language)
+    _rule(draw, chart_box.y, width)
+    _draw_icm_chart(
+        draw,
+        snapshot.hours,
+        chart_box.inset(0, 1, 0, 0),
+        tz,
+        now,
+        language,
+    )
+    _rule(draw, days_box.y, width)
     _draw_days(
         draw,
         days,
         day_dates,
-        0,
-        y_days + 1,
-        width,
-        days_h - 1,
+        days_box.inset(0, 1, 0, 0),
         tz,
         now,
         language,
@@ -106,12 +172,25 @@ def render_weather_png(
     return buffer.getvalue()
 
 
-def _snap_to_bwyr_sharp(image: Image.Image) -> Image.Image:
-    """Hard nearest-pigment snap.
+def _rule(draw: ImageDraw.ImageDraw, y: int, width: int) -> None:
+    draw.line((0, y, width - 1, y), fill=BLACK, width=1)
 
-    Font AA is mid-gray — a high black threshold turns soft edges white and
-    makes large digits look tiny on the panel. Bias grays toward black.
-    """
+
+def _draw_round_dot(draw: ImageDraw.ImageDraw, cx: int, cy: int) -> None:
+    """Small round-looking mark on a low-DPI panel (plus, not a square)."""
+    draw.point((cx, cy), fill=BLACK)
+    draw.point((cx - 1, cy), fill=BLACK)
+    draw.point((cx + 1, cy), fill=BLACK)
+    draw.point((cx, cy - 1), fill=BLACK)
+    draw.point((cx, cy + 1), fill=BLACK)
+    draw.point((cx - 1, cy - 1), fill=BLACK)
+    draw.point((cx + 1, cy - 1), fill=BLACK)
+    draw.point((cx - 1, cy + 1), fill=BLACK)
+    draw.point((cx + 1, cy + 1), fill=BLACK)
+
+
+def _snap_to_bwyr_sharp(image: Image.Image) -> Image.Image:
+    """Hard nearest-pigment snap — bias AA grays toward black for glyph weight."""
     palette = (BLACK, WHITE, YELLOW, RED)
     pixels = image.load()
     width, height = image.size
@@ -119,7 +198,6 @@ def _snap_to_bwyr_sharp(image: Image.Image) -> Image.Image:
         for x in range(width):
             r, g, b = pixels[x, y][:3]
             if max(r, g, b) - min(r, g, b) < 40:
-                # Keep any ink darker than ~light gray (was 382 → skeleton digits).
                 pixels[x, y] = BLACK if (r + g + b) < 560 else WHITE
                 continue
             best = WHITE
@@ -139,220 +217,256 @@ def _snap_to_bwyr_sharp(image: Image.Image) -> Image.Image:
 def _draw_header(
     draw: ImageDraw.ImageDraw,
     snapshot: WeatherSnapshot,
-    pad: int,
-    header_h: int,
-    width: int,
+    box: Box,
     now: datetime,
     lang: WeatherLang,
 ) -> None:
+    # Tight margins — every pixel in the short header counts on 3.5″.
+    inner = box.inset(2, 1, 6, 1)
+
     title_font = load_font(13, bold=True)
-    # Regular (not Bold) — Bold looked too heavy on the panel.
-    temp_font = load_font(40, bold=False)
-    label_font = load_font(11, bold=True)
+    # Current outdoor temperature from the weather entity (not today's high).
+    temp_font = load_font(28, bold=False)
+    label_font = load_font(12, bold=True)
     value_font = load_font(13)
-    compass_font = load_font(16, bold=True)
+    compass_font = load_font(15, bold=True)
     cond_font = load_font(11)
 
-    location = (snapshot.location_name or "").strip() or snapshot.entity_id
-    date_text = _format_date(now, lang)
-    if len(location) > 16:
-        location = location[:15] + "…"
-
-    icon_size = min(40, header_h - 28)
-    icon_cx = width - pad - icon_size // 2
-    text_right = icon_cx - icon_size // 2 - 6
-
-    header_line = _fit_text(
-        draw,
-        f"{location}  ·  {date_text}",
-        title_font,
-        max(40, text_right - pad),
-    )
-    # Leave air under the top bezel (physical ESL bezels clip ~2–4 px).
-    draw.text((pad, pad), header_line, fill=BLACK, font=title_font)
-
-    icon_cy = pad + 4 + icon_size // 2
-    draw_condition_icon(draw, snapshot.condition, icon_cx, icon_cy, icon_size)
+    # Icon + condition as one block, optically centered in the header column.
+    icon_size = min(38, inner.h - 14)
     cond = condition_label(lang, snapshot.condition)
-    cw = draw.textlength(cond, font=cond_font)
-    cond_y = icon_cy + icon_size // 2 + 1
-    if cond_y + 11 <= header_h - 2:
-        draw.text(
-            (icon_cx - cw / 2, cond_y),
-            cond,
-            fill=RED if snapshot.condition in ("rainy", "pouring", "lightning", "lightning-rainy") else BLACK,
-            font=cond_font,
-        )
+    cond_h = 11
+    block_h = icon_size + 1 + cond_h
+    icon_w = max(icon_size + 4, int(draw.textlength(cond, font=cond_font)) + 2)
+    icon_col = Box(inner.right - icon_w, inner.y, icon_w, inner.h)
+    text_col = inner.col(0, max(40, inner.w - icon_w - 6))
 
-    temp_y = pad + 16
+    title_box = text_col.row(0, 13)
+    location = (snapshot.location_name or "").strip() or snapshot.entity_id
+    if len(location) > 12:
+        location = location[:11] + "…"
+    title = f"{location}  ·  {_format_updated(now, lang)}"
+    _text_in(
+        draw,
+        title_box,
+        _fit_text(draw, title, title_font, title_box.w),
+        title_font,
+        BLACK,
+        "lt",
+    )
+
+    # Icon+label near the top of the header (slightly above the title baseline).
+    block_top = max(inner.y, title_box.y - 1)
+    if block_top + block_h > inner.bottom:
+        block_top = max(inner.y, inner.bottom - block_h)
+    icon_cx = icon_col.x + icon_col.w // 2
+    icon_cy = block_top + icon_size // 2
+    draw_condition_icon(draw, snapshot.condition, icon_cx, icon_cy, icon_size)
+    cond_box = Box(icon_col.x, block_top + icon_size + 1, icon_col.w, cond_h)
+    _text_in(
+        draw,
+        cond_box,
+        _fit_text(draw, cond, cond_font, cond_box.w),
+        cond_font,
+        BLACK,
+        "mt",
+    )
+
+    # Current temp + 2×2 climate grid — nudged down for air under the title.
+    body_top = 18
     temp_text = _format_temp(snapshot.temperature)
-    draw.text((pad, temp_y), temp_text, fill=BLACK, font=temp_font)
     temp_w = int(draw.textlength(temp_text, font=temp_font)) + 2
-    bbox = draw.textbbox((pad, temp_y), temp_text, font=temp_font)
-    temp_bottom = bbox[3] + 2
+    temp_box = Box(text_col.x, text_col.y + body_top, temp_w, 28)
+    _text_in(draw, temp_box, temp_text, temp_font, BLACK, "lt")
 
-    # InkNode-style: red LABEL + black value (shared baseline).
-    metrics_x = pad + temp_w + 8
-    metrics_baseline = temp_y + 20
-    cursor = metrics_x
-    for label, value in _climate_pairs(snapshot, lang):
-        if cursor >= text_right - 20:
-            break
-        draw.text(
-            (cursor, metrics_baseline),
-            label,
-            fill=RED,
-            font=label_font,
-            anchor="ls",
-        )
-        cursor += draw.textlength(label, font=label_font) + 2
-        draw.text(
-            (cursor, metrics_baseline),
-            value,
-            fill=BLACK,
-            font=value_font,
-            anchor="ls",
-        )
-        cursor += draw.textlength(value, font=value_font) + 8
+    grid_box = Box(
+        temp_box.right + 4,
+        temp_box.y,
+        max(0, text_col.right - temp_box.right - 4),
+        28,
+    )
+    _draw_climate_grid(
+        draw, grid_box, _climate_cells(snapshot, lang), label_font, value_font
+    )
 
-    wind_y = max(temp_bottom + 1, int(metrics_baseline) + 4)
-    if wind_y + 14 <= header_h - 2:
+    wind_box = Box(
+        text_col.x,
+        max(temp_box.bottom - 2, grid_box.bottom + 1),
+        text_col.w,
+        14,
+    )
+    if wind_box.bottom <= inner.bottom:
         _draw_wind_row(
-            draw,
-            snapshot,
-            lang,
-            pad,
-            wind_y,
-            text_right,
-            label_font,
-            value_font,
-            compass_font,
+            draw, snapshot, lang, wind_box, label_font, value_font, compass_font
         )
 
 
-def _climate_pairs(
+def _climate_cells(
     snapshot: WeatherSnapshot, lang: WeatherLang
 ) -> list[tuple[str, str]]:
-    pairs: list[tuple[str, str]] = []
+    """Up to four cells for the 2×2 grid (rosa / wilg / ciśn / UV)."""
+    cells: list[tuple[str, str]] = []
     if snapshot.dew_point is not None:
-        pairs.append((dew_label(lang).upper(), _format_temp(snapshot.dew_point)))
+        cells.append((dew_label(lang).upper(), _format_temp(snapshot.dew_point)))
     if snapshot.humidity is not None:
-        pairs.append(
+        cells.append(
             (humidity_label(lang).upper(), f"{int(round(snapshot.humidity))}%")
         )
     if snapshot.pressure is not None:
-        pairs.append(
-            ("P", f"{_format_number(snapshot.pressure)}")
+        unit = snapshot.pressure_unit or "hPa"
+        cells.append(
+            (
+                pressure_label(lang).upper(),
+                f"{_format_number(snapshot.pressure)} {unit}",
+            )
         )
-    return pairs
+    if snapshot.uv_index is not None:
+        # UV index is dimensionless — no physical unit; show as integer.
+        cells.append(
+            (uv_label(lang).upper(), str(int(round(snapshot.uv_index))))
+        )
+    return cells[:4]
+
+
+def _draw_climate_grid(
+    draw: ImageDraw.ImageDraw,
+    box: Box,
+    cells: list[tuple[str, str]],
+    label_font: object,
+    value_font: object,
+) -> None:
+    """Red labels + black values in a 2×2 grid inside ``box``."""
+    if not cells or box.w < 20 or box.h < 16:
+        return
+    cols = 2
+    rows = 2
+    cell_w = box.w // cols
+    cell_h = box.h // rows
+    for index, (label, value) in enumerate(cells):
+        col = index % cols
+        row = index // cols
+        if row >= rows:
+            break
+        cell = Box(
+            box.x + col * cell_w,
+            box.y + row * cell_h,
+            cell_w if col < cols - 1 else box.right - (box.x + col * cell_w),
+            cell_h,
+        )
+        cursor = float(cell.x)
+        baseline = float(cell.y + cell.h - 2)
+        draw.text(
+            (cursor, baseline), label, fill=RED, font=label_font, anchor="ls"
+        )
+        cursor += draw.textlength(label, font=label_font) + 2
+        text = _fit_text(
+            draw, value, value_font, max(0, cell.right - cursor)
+        )
+        if text:
+            draw.text(
+                (cursor, baseline),
+                text,
+                fill=BLACK,
+                font=value_font,
+                anchor="ls",
+            )
 
 
 def _draw_wind_row(
     draw: ImageDraw.ImageDraw,
     snapshot: WeatherSnapshot,
     lang: WeatherLang,
-    x0: int,
-    y: int,
-    x_right: int,
+    box: Box,
     label_font: object,
     value_font: object,
     compass_font: object,
 ) -> None:
-    """WIATR + direction + speeds share one baseline (Pillow ``anchor="ls"``)."""
-    # ``y`` is the typographic baseline for every glyph on this row.
-    baseline = float(y + 12)
-    cursor = float(x0)
+    baseline = float(box.y + box.h - 2)
+    cursor = float(box.x)
+    right = float(box.right)
+
     label = wind_label(lang).upper()
     draw.text(
         (cursor, baseline), label, fill=RED, font=label_font, anchor="ls"
     )
-    cursor += draw.textlength(label, font=label_font) + 5
+    cursor += draw.textlength(label, font=label_font) + 4
 
     degrees = _bearing_degrees(snapshot.wind_bearing)
-    if degrees is not None:
+    if degrees is not None and cursor + 28 < right:
         comp = compass_label(degrees)
         draw.text(
-            (cursor, baseline),
-            comp,
-            fill=BLACK,
-            font=compass_font,
-            anchor="ls",
+            (cursor, baseline), comp, fill=BLACK, font=compass_font, anchor="ls"
         )
-        cursor += draw.textlength(comp, font=compass_font) + 5
+        cursor += draw.textlength(comp, font=compass_font) + 3
         arrow_r = 8
-        # Arrow sits on the x-height band above the baseline.
-        arrow_cy = int(round(baseline - 5))
-        _draw_wind_arrow(
-            draw,
-            int(cursor) + arrow_r,
-            arrow_cy,
-            snapshot.wind_bearing,
-            arrow_r,
-            color=BLACK,
-        )
-        cursor += arrow_r * 2 + 8
+        if cursor + arrow_r * 2 < right:
+            _draw_wind_arrow(
+                draw,
+                int(cursor) + arrow_r,
+                int(round(baseline - 6)),
+                snapshot.wind_bearing,
+                arrow_r,
+                color=BLACK,
+            )
+            cursor += arrow_r * 2 + 5
 
     parts: list[str] = []
     unit = snapshot.wind_speed_unit or "km/h"
     if snapshot.wind_speed is not None:
-        kmh = _speed_to_kmh(snapshot.wind_speed, unit)
-        parts.append(
-            f"{_format_number(snapshot.wind_speed)} {unit} "
-            f"({_format_number(kmh / 1.852)} kt)"
-        )
+        parts.append(f"{_format_number(snapshot.wind_speed)} {unit}")
     if snapshot.wind_gust_speed is not None:
-        gust_kmh = _speed_to_kmh(snapshot.wind_gust_speed, unit)
         parts.append(
-            f"{gust_label(lang)} {_format_number(snapshot.wind_gust_speed)} "
-            f"({_format_number(gust_kmh / 1.852)} kt)"
+            f"{gust_label(lang)} {_format_number(snapshot.wind_gust_speed)}"
         )
     if not parts:
         return
-    text = _fit_text(draw, "  ".join(parts), value_font, max(20, x_right - cursor))
-    draw.text(
-        (cursor, baseline), text, fill=BLACK, font=value_font, anchor="ls"
-    )
+    text = _fit_text(draw, "  ".join(parts), value_font, max(0, right - cursor))
+    if text:
+        draw.text(
+            (cursor, baseline), text, fill=BLACK, font=value_font, anchor="ls"
+        )
 
 
-def _speed_to_kmh(value: float, unit: str | None) -> float:
-    text = (unit or "km/h").lower().replace(" ", "")
-    if text in ("km/h", "kmh", "kph"):
-        return value
-    if text in ("m/s", "mps"):
-        return value * 3.6
-    if text in ("mph",):
-        return value * 1.60934
-    if text in ("kt", "kts", "kn", "knot", "knots"):
-        return value * 1.852
-    return value
-
-
-def _draw_multiday_chart(
+def _draw_icm_chart(
     draw: ImageDraw.ImageDraw,
     hours: tuple[HourlyForecast, ...],
-    day_dates: list[date],
-    x0: int,
-    y0: int,
-    strip_w: int,
-    strip_h: int,
+    box: Box,
     tz: ZoneInfo,
+    now: datetime,
+    lang: WeatherLang,
 ) -> None:
-    columns = len(day_dates)
-    if columns < 1:
-        return
-    col_w = strip_w // columns
+    """ICM strip: left °C scale | plot | right mm scale; ticks under plot."""
+    tick_h = 15  # +2px vs plot — room for hour labels under the axis
+    body_h = max(8, box.h - tick_h)
+    body_box, tick_box = box.split_rows([body_h, tick_h])
 
-    # White ground + hairline noon ticks (no yellow wash — keeps the curve crisp).
-    for index in range(1, columns):
-        x = x0 + col_w * index
-        draw.line((x, y0, x, y0 + strip_h), fill=BLACK, width=1)
+    # Wide enough for ``-12°`` / ``°C`` — DejaVu's degree ring needs air or it
+    # reads as clipped against the yellow plot edge.
+    scale_w = 32
+    left_scale = Box(body_box.x + 1, body_box.y, scale_w - 2, body_box.h)
+    right_scale = Box(
+        body_box.right - scale_w + 1, body_box.y, scale_w - 2, body_box.h
+    )
+    plot_box = Box(
+        body_box.x + scale_w,
+        body_box.y,
+        max(8, body_box.w - scale_w * 2),
+        body_box.h,
+    )
 
-    label_font = load_font(10)
-    chart_top = y0 + 11
-    chart_bottom = y0 + strip_h - 1
-    chart_h = max(8, chart_bottom - chart_top)
+    # Yellow only behind the plot (scales / tick labels stay on white).
+    draw.rectangle(
+        (
+            plot_box.x,
+            plot_box.y,
+            plot_box.right - 1,
+            plot_box.bottom - 1,
+        ),
+        fill=YELLOW,
+    )
 
-    dated = _hours_for_days(hours, day_dates, tz)
+    window_end = now + timedelta(hours=_CHART_HOURS)
+    dated = _hours_in_window(hours, now, window_end, tz)
     if len(dated) < 2:
         return
 
@@ -366,150 +480,242 @@ def _draw_multiday_chart(
         t_max = t_min + 1.0
     p_max = max(max(precip), 1.0)
 
-    def x_for(local: datetime) -> float | None:
-        try:
-            col = day_dates.index(local.date())
-        except ValueError:
-            return None
-        frac = (local.hour + local.minute / 60.0) / 24.0
-        return x0 + col * col_w + frac * col_w
+    scale_font = load_font(11, bold=True)
+    tick_font = load_font(11)
 
-    # Hourly precip bars with a 1px gap (meteoblue-style separation).
-    bar_w = max(2, col_w // 30)
+    # Left legend/scale: temperature (°C, black).
+    _text_in(
+        draw,
+        left_scale.row(0, 11),
+        temp_legend_label(lang),
+        scale_font,
+        BLACK,
+        "lt",
+    )
+    _text_in(
+        draw,
+        left_scale.row(12, 12),
+        f"{int(round(t_max))}°",
+        scale_font,
+        BLACK,
+        "lt",
+    )
+    _text_in(
+        draw,
+        Box(left_scale.x, left_scale.bottom - 12, left_scale.w, 12),
+        f"{int(round(t_min))}°",
+        scale_font,
+        BLACK,
+        "lt",
+    )
+
+    # Right legend/scale: precip (mm, red).
+    _text_in(
+        draw,
+        right_scale.row(0, 11),
+        precip_legend_label(lang),
+        scale_font,
+        RED,
+        "rt",
+    )
+    _text_in(
+        draw,
+        right_scale.row(12, 12),
+        _format_number(p_max),
+        scale_font,
+        RED,
+        "rt",
+    )
+    _text_in(
+        draw,
+        Box(right_scale.x, right_scale.bottom - 12, right_scale.w, 12),
+        "0",
+        scale_font,
+        RED,
+        "rt",
+    )
+
+    def x_for(local: datetime) -> float:
+        elapsed = (local - now).total_seconds()
+        frac = max(0.0, min(1.0, elapsed / (_CHART_HOURS * 3600.0)))
+        return plot_box.x + frac * plot_box.w
+
+    def x_px(local: datetime) -> int:
+        # Clamp into the plot so the final 72h mark still gets a visible dot.
+        xi = int(round(x_for(local)))
+        return max(plot_box.x, min(xi, plot_box.right - 1))
+
+    # White horizontal guides on the yellow plot.
+    for frac in (0.25, 0.50, 0.75):
+        y = int(round(plot_box.y + frac * (plot_box.h - 1)))
+        draw.line(
+            (plot_box.x, y, plot_box.right - 1, y), fill=WHITE, width=1
+        )
+
+    # White vertical grid every 12h.
+    for hour_offset in range(0, _CHART_HOURS + 1, _GRID_HOURS):
+        local = now + timedelta(hours=hour_offset)
+        xi = x_px(local)
+        draw.line(
+            (xi, plot_box.y, xi, plot_box.bottom - 1), fill=WHITE, width=1
+        )
+
+    # Black axis dots every 3h (including the last 72h mark).
+    for hour_offset in range(0, _CHART_HOURS + 1, _DOT_HOURS):
+        local = now + timedelta(hours=hour_offset)
+        _draw_round_dot(draw, x_px(local), plot_box.bottom - 2)
+
+    # Red precip bars (under the temp line).
+    bar_w = max(2, plot_box.w // 80)
     for hour, local in dated:
         amount = hour.precipitation or 0.0
         if amount <= 0.05:
             continue
-        x = x_for(local)
-        if x is None:
-            continue
-        bar_h = max(2, int((amount / p_max) * (chart_h * 0.50)))
-        xi = int(x)
+        xi = x_px(local)
+        bar_h = max(2, int((amount / p_max) * (plot_box.h * 0.45)))
         half = max(1, bar_w // 2)
         draw.rectangle(
             (
                 xi - half,
-                chart_bottom - bar_h,
+                plot_box.bottom - bar_h,
                 xi + half - 1,
-                chart_bottom,
+                plot_box.bottom - 1,
             ),
             fill=RED,
         )
 
+    # Temperature polyline (black).
     points: list[tuple[float, float]] = []
     for hour, local in dated:
         if hour.temperature is None:
             continue
-        x = x_for(local)
-        if x is None:
-            continue
         norm = (hour.temperature - t_min) / (t_max - t_min)
-        y = chart_bottom - norm * (chart_h * 0.78) - chart_h * 0.10
-        points.append((x, y))
+        y = plot_box.bottom - 1 - (norm * (plot_box.h * 0.78) + plot_box.h * 0.10)
+        points.append((float(x_px(local)), y))
     if len(points) >= 2:
         draw.line(points, fill=BLACK, width=2)
 
-    # Sparse noon labels only (no yellow ticks through the chart).
-    for day in day_dates:
-        local = datetime(day.year, day.month, day.day, 12, tzinfo=tz)
-        x = x_for(local)
-        if x is None:
-            continue
-        label = "12"
-        lw = draw.textlength(label, font=label_font)
-        draw.text((x - lw / 2, y0), label, fill=BLACK, font=label_font)
+    # Short hour labels every 6h (``12``, ``18``, …), centered on axis dots.
+    label_left = box.x + 1
+    label_right = box.right - 1
+    for hour_offset in range(0, _CHART_HOURS + 1, _LABEL_HOURS):
+        local = now + timedelta(hours=hour_offset)
+        label = f"{local.hour:02d}"
+        lw = draw.textlength(label, font=tick_font)
+        xi = x_px(local)
+        tx = xi - lw / 2
+        if tx < label_left:
+            tx = label_left
+        if tx + lw > label_right:
+            tx = label_right - lw
+        _text_in(
+            draw,
+            Box(int(round(tx)), tick_box.y, int(lw) + 1, tick_box.h),
+            label,
+            tick_font,
+            BLACK,
+            "lt",
+        )
 
 
 def _draw_days(
     draw: ImageDraw.ImageDraw,
     days: tuple[DayForecast, ...],
     day_dates: list[date],
-    x0: int,
-    y0: int,
-    strip_w: int,
-    strip_h: int,
+    box: Box,
     tz: ZoneInfo,
     today: datetime,
     lang: WeatherLang,
 ) -> None:
-    """Edge-to-edge day strip: black title bar + icon + hi/lo."""
+    """Day cards: red title bar + white label; centered icon + hi°/lo°."""
     if not days:
-        font = load_font(12)
-        draw.text((x0 + 4, y0 + strip_h // 3), "—", fill=BLACK, font=font)
+        _text_in(draw, box.inset(4, 4), "—", load_font(14), BLACK, "lt")
         return
 
-    columns = len(day_dates) or min(_DAY_COLUMNS, len(days))
-    col_w = strip_w // columns
-    bar_h = min(14, max(12, strip_h // 4))
-    label_font = load_font(11, bold=True)
-    temp_font = load_font(14, bold=True)
-    mm_font = load_font(10)
+    columns = min(_DAY_COLUMNS, max(len(day_dates), 1))
+    cols = box.split_cols(columns)
+    title_font = load_font(13, bold=True)
+    temp_font = load_font(16, bold=True)
+    bar_h = min(14, max(12, box.h // 3))
 
-    for index in range(columns):
-        day = days[index] if index < len(days) else None
-        left = x0 + col_w * index
-        right = x0 + strip_w if index == columns - 1 else left + col_w
-        cx = (left + right) // 2
-
-        # Solid yellow day bar (single pigment — readable black labels).
-        draw.rectangle((left, y0, right - 1, y0 + bar_h - 1), fill=YELLOW)
+    for index, col in enumerate(cols):
         if index > 0:
-            draw.line((left, y0, left, y0 + strip_h - 1), fill=BLACK, width=1)
-
+            draw.line(
+                (col.x, box.y, col.x, box.bottom - 1), fill=BLACK, width=1
+            )
+        day = days[index] if index < len(days) else None
         if day is None:
             continue
 
-        label = _day_label(day.when, tz, today, lang)
-        lw = draw.textlength(label, font=label_font)
-        draw.text(
-            (cx - lw / 2, y0 + 1),
-            label,
-            fill=BLACK,
-            font=label_font,
+        title_box = col.row(0, bar_h)
+        draw.rectangle(
+            (
+                title_box.x,
+                title_box.y,
+                title_box.right - 1,
+                title_box.bottom - 1,
+            ),
+            fill=RED,
+        )
+        _text_in(
+            draw,
+            title_box,
+            _day_label(day.when, tz, today, lang),
+            title_font,
+            WHITE,
+            "mm",
         )
 
-        body_top = y0 + bar_h + 2
-        body_h = strip_h - bar_h - 2
-        icon_size = min(20, col_w - 16, max(14, body_h - 22))
-        icon_y = body_top + icon_size // 2
-        draw_condition_icon(draw, day.condition, cx, icon_y, icon_size)
+        body = Box(
+            col.x,
+            title_box.bottom,
+            col.w,
+            max(0, col.bottom - title_box.bottom),
+        ).inset(2, 2, 2, 1)
+        if body.h < 8:
+            continue
 
+        # partlycloudy: sun at cy-r/4 with rays to ~(0.7r+ray) above that.
+        icon_size = min(16, max(12, body.h - 8), body.w // 3)
         high = _format_temp_short(day.temperature)
         low = _format_temp_short(day.templow)
-        temps_y = min(icon_y + icon_size // 2 + 1, y0 + strip_h - 15)
         if high and low:
-            high_t = high
-            low_t = f"/{low}"
-            total = draw.textlength(high_t + low_t, font=temp_font)
-            hx = cx - total / 2
-            draw.text((hx, temps_y), high_t, fill=RED, font=temp_font)
-            hx += draw.textlength(high_t, font=temp_font)
-            draw.text((hx, temps_y), low_t, fill=BLACK, font=temp_font)
+            text = f"{high}°/{low}°"
         else:
-            text = high or low or "—"
-            tw = draw.textlength(text, font=temp_font)
-            draw.text((cx - tw / 2, temps_y), text, fill=BLACK, font=temp_font)
+            lone = high or low
+            text = f"{lone}°" if lone else "—"
+        text_w = int(draw.textlength(text, font=temp_font))
+        gap = 3
+        group_w = icon_size + gap + text_w
+        group_x = body.x + max(0, (body.w - group_w) // 2)
+        icon_cx = group_x + icon_size // 2
+        r = max(4, icon_size // 2)
+        sun_top = int(0.25 * r + 0.7 * r + 2 + max(2, int(0.7 * r) // 5))
+        icon_cy = body.y + sun_top + 1
+        if icon_cy + r > body.bottom - 1:
+            icon_cy = body.bottom - 1 - r
+        draw_condition_icon(draw, day.condition, icon_cx, icon_cy, icon_size)
+        temp_box = Box(
+            group_x + icon_size + gap,
+            body.y,
+            text_w + 2,
+            body.h,
+        )
+        _text_in(draw, temp_box, text, temp_font, BLACK, "lm")
 
-        if day.precipitation is not None and day.precipitation >= 0.5:
-            detail = f"{_format_number(day.precipitation)}mm"
-            dw = draw.textlength(detail, font=mm_font)
-            detail_y = temps_y + 14
-            if detail_y + 10 <= y0 + strip_h:
-                draw.text(
-                    (cx - dw / 2, detail_y), detail, fill=RED, font=mm_font
-                )
 
-
-def _hours_for_days(
+def _hours_in_window(
     hours: tuple[HourlyForecast, ...],
-    day_dates: list[date],
+    start: datetime,
+    end: datetime,
     tz: ZoneInfo,
 ) -> list[tuple[HourlyForecast, datetime]]:
-    wanted = set(day_dates)
     out: list[tuple[HourlyForecast, datetime]] = []
     for hour in hours:
         local = _as_local(hour.when, tz)
-        if local is None or local.date() not in wanted:
+        if local is None:
+            continue
+        if local < start - timedelta(minutes=30) or local > end:
             continue
         out.append((hour, local))
     out.sort(key=lambda item: item[1])
@@ -530,6 +736,46 @@ def _day_dates(
         return dates
     start = today.date()
     return [start + timedelta(days=i) for i in range(_DAY_COLUMNS)]
+
+
+def _text_in(
+    draw: ImageDraw.ImageDraw,
+    box: Box,
+    text: str,
+    font: object,
+    fill: tuple[int, int, int],
+    anchor: str,
+) -> None:
+    if not text or box.w <= 0 or box.h <= 0:
+        return
+    if anchor == "lt":
+        draw.text((box.x, box.y), text, fill=fill, font=font)
+    elif anchor == "rt":
+        width = draw.textlength(text, font=font)
+        draw.text((box.right - width, box.y), text, fill=fill, font=font)
+    elif anchor == "mt":
+        width = draw.textlength(text, font=font)
+        draw.text(
+            (box.x + (box.w - width) / 2, box.y), text, fill=fill, font=font
+        )
+    elif anchor == "mm":
+        draw.text(
+            (box.x + box.w / 2, box.y + box.h / 2),
+            text,
+            fill=fill,
+            font=font,
+            anchor="mm",
+        )
+    elif anchor == "lm":
+        draw.text(
+            (box.x, box.y + box.h / 2),
+            text,
+            fill=fill,
+            font=font,
+            anchor="lm",
+        )
+    else:
+        draw.text((box.x, box.y), text, fill=fill, font=font)
 
 
 def _draw_wind_arrow(
@@ -603,26 +849,34 @@ def _day_label(
     return weekday_short(lang, local.weekday())
 
 
-def _format_date(now: datetime, lang: WeatherLang) -> str:
+def _format_updated(now: datetime, lang: WeatherLang) -> str:
+    """Compact stamp: ``akt. 12:00, 25 paź`` / ``upd. 12:00, 25 Oct``.
+
+    ``akt.`` = aktualizacja (abbreviation with required period); comma separates
+    clock time from the day+month, matching common Polish UI copy.
+    """
+    months_pl = (
+        "sty",
+        "lut",
+        "mar",
+        "kwi",
+        "maj",
+        "cze",
+        "lip",
+        "sie",
+        "wrz",
+        "paź",
+        "lis",
+        "gru",
+    )
+    time_part = f"{now.hour:02d}:{now.minute:02d}"
     if lang == "pl":
-        months = (
-            "sty",
-            "lut",
-            "mar",
-            "kwi",
-            "maj",
-            "cze",
-            "lip",
-            "sie",
-            "wrz",
-            "paź",
-            "lis",
-            "gru",
-        )
-        return f"{now.day} {months[now.month - 1]} {now.year}"
+        return f"akt. {time_part}, {now.day} {months_pl[now.month - 1]}"
     if _supports_minus_fmt():
-        return now.strftime("%-d %b %Y")
-    return now.strftime("%d %b %Y")
+        day_part = now.strftime("%-d %b")
+    else:
+        day_part = now.strftime("%d %b")
+    return f"upd. {time_part}, {day_part}"
 
 
 def _format_temp(value: float | None) -> str:
@@ -681,4 +935,3 @@ def _supports_minus_fmt() -> bool:
         return True
     except ValueError:
         return False
-

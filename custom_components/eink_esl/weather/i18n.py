@@ -53,8 +53,12 @@ _CONDITION = {
 _DEW = {"en": "dew", "pl": "rosa"}
 _GUST = {"en": "gust", "pl": "porywy"}
 _HUM = {"en": "RH", "pl": "wilg"}
-_PRES = {"en": "hPa", "pl": "hPa"}
+_PRES = {"en": "pres", "pl": "ciśn"}
+_UV = {"en": "UV", "pl": "UV"}
 _WIND = {"en": "wind", "pl": "wiatr"}
+_UPDATED = {"en": "updated", "pl": "zaktualizowane"}
+_TEMP_LEGEND = {"en": "°C", "pl": "°C"}
+_PRECIP_LEGEND = {"en": "mm", "pl": "mm"}
 
 _COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 
@@ -91,8 +95,25 @@ def pressure_label(lang: WeatherLang) -> str:
     return _PRES[lang]
 
 
+def uv_label(lang: WeatherLang) -> str:
+    return _UV[lang]
+
+
+def updated_label(lang: WeatherLang) -> str:
+    return _UPDATED[lang]
+
+
 def wind_label(lang: WeatherLang) -> str:
     return _WIND[lang]
+
+
+def temp_legend_label(lang: WeatherLang) -> str:
+    return _TEMP_LEGEND[lang]
+
+
+def precip_legend_label(lang: WeatherLang) -> str:
+    return _PRECIP_LEGEND[lang]
+
 
 def compass_label(degrees: float) -> str:
     """8-point compass from meteorological wind-from bearing."""

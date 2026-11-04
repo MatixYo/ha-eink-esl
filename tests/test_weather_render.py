@@ -41,7 +41,7 @@ def _sample_snapshot() -> WeatherSnapshot:
             wind_bearing=200.0,
             cloud_coverage=80.0,
         )
-        for i in range(72)
+        for i in range(96)
     )
     return WeatherSnapshot(
         entity_id="weather.forecast_home",
