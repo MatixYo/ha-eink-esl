@@ -6,7 +6,7 @@ Home Assistant custom integration for **electronic shelf labels (ESL)** with e-i
 |---|---|
 | **Domain** | `eink_esl` |
 | **HACS** | Custom repository → **Integration** |
-| **Version** | 0.1.44 |
+| **Version** | 0.1.45 |
 | **Transport** | Bluetooth Low Energy via Home Assistant Bluetooth |
 
 ## Features
@@ -24,7 +24,7 @@ Home Assistant custom integration for **electronic shelf labels (ESL)** with e-i
 2. Download **E-Ink ESL**, then **restart Home Assistant**.
 3. Settings → Devices & services → **Add integration** → **E-Ink ESL**.
 4. Pick a discovered tag (or enter the MAC), then choose the panel model (default `bwry-350`).
-5. Change panel model, display mode (Image / Weather), weather entity, and refresh hours via **Configure**.
+5. Change panel model, display mode (Image / Weather), weather entity, refresh hours, and **Rotate 180°** via **Configure**.
 
 Wake the label so it advertises if it does not appear in discovery. Buttonless tags sleep between ads; upload waits up to **30 seconds** for the next advertisement before connecting.
 
@@ -32,6 +32,7 @@ Wake the label so it advertises if it does not appear in discovery. Buttonless t
 
 Open **E-Ink ESL** in the HA sidebar: choose a label, then **Image** or **Weather**.
 
+- **Rotate 180°** — flips both image and weather frames (for upside-down mounts); applies on the next preview / send
 - **Image** — drop a file, adjust fit/color, **Send**
 - **Weather** — pick a `weather.*` entity, optional auto-refresh hours (`6, 12`), **Save schedule**, **Update now** (render + send)
 

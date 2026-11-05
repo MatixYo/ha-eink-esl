@@ -73,6 +73,7 @@ def prepare_image(
     mode: QuantizeMode = "floyd-steinberg",
     fit: FitMode = "contain",
     background: tuple[int, int, int] = (255, 255, 255),
+    rotate_180: bool = False,
 ) -> EncodedImage:
     """Decode ``image_bytes``, fit to the panel size, quantize, and pack."""
     if width < 1 or height < 1:
@@ -85,6 +86,9 @@ def prepare_image(
         raise ImageError(f"Could not decode image: {err}") from err
 
     fitted = _fit_image(source, width, height, fit, background)
+    # Rotate the final framebuffer (image + weather) for upside-down mounts.
+    if rotate_180:
+        fitted = fitted.rotate(180, expand=False)
     rgba = fitted.convert("RGBA").tobytes()
     quantized = quantize(rgba, width, height, mode, colors)
     packed = encode_image(quantized.codes, width, height)
@@ -107,6 +111,7 @@ def prepare_for_panel(
     background: tuple[int, int, int] = (255, 255, 255),
     width: int | None = None,
     height: int | None = None,
+    rotate_180: bool = False,
 ) -> EncodedImage:
     """Prepare an image for a catalog panel (or panel id string)."""
     resolved = panel_by_id(panel) if isinstance(panel, str) else panel
@@ -120,4 +125,5 @@ def prepare_for_panel(
         mode=mode,
         fit=fit,
         background=background,
+        rotate_180=rotate_180,
     )

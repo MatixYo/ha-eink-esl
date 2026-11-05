@@ -19,6 +19,7 @@ from .background import BACKGROUND_RGB
 from .const import (
     CONF_DISPLAY_MODE,
     CONF_PANEL_ID,
+    CONF_ROTATE_180,
     CONF_WEATHER_ENTITY_ID,
     CONF_WEATHER_HOURS,
     DISPLAY_MODE_IMAGE,
@@ -30,6 +31,7 @@ from .display_mode import (
     merge_options_user_input,
     migrate_entry_options,
     normalize_display_mode,
+    normalize_rotate_180,
     normalize_weather_entity_id,
     normalize_weather_hours,
     validate_display_options,
@@ -102,6 +104,7 @@ DISPLAY_PUT_SCHEMA = vol.Schema(
         ),
         vol.Optional(CONF_WEATHER_ENTITY_ID): vol.Any(None, "", cv.entity_id),
         vol.Optional(CONF_WEATHER_HOURS): vol.Any(list, str, int),
+        vol.Optional(CONF_ROTATE_180): vol.Any(bool, int, str),
     }
 )
 
@@ -358,6 +361,8 @@ class EinkEslDisplayView(HomeAssistantView):
                 patch[CONF_WEATHER_ENTITY_ID] = payload[CONF_WEATHER_ENTITY_ID]
             if CONF_WEATHER_HOURS in payload:
                 patch[CONF_WEATHER_HOURS] = payload[CONF_WEATHER_HOURS]
+            if CONF_ROTATE_180 in payload:
+                patch[CONF_ROTATE_180] = payload[CONF_ROTATE_180]
 
             merged = merge_options_user_input(
                 dict(entry.options),
@@ -414,6 +419,7 @@ def _display_payload(hass: HomeAssistant, device: object) -> dict:
         CONF_WEATHER_HOURS: normalize_weather_hours(
             options.get(CONF_WEATHER_HOURS)
         ),
+        CONF_ROTATE_180: normalize_rotate_180(options.get(CONF_ROTATE_180)),
         "weather_entities": list_weather_entity_ids(hass),
     }
 

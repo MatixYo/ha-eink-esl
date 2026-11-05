@@ -20,6 +20,7 @@ from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     EntitySelector,
     EntitySelectorConfig,
     SelectSelector,
@@ -30,6 +31,7 @@ from homeassistant.helpers.selector import (
 from .const import (
     CONF_DISPLAY_MODE,
     CONF_PANEL_ID,
+    CONF_ROTATE_180,
     CONF_WEATHER_ENTITY_ID,
     CONF_WEATHER_HOURS,
     DISPLAY_MODE_IMAGE,
@@ -41,6 +43,7 @@ from .display_mode import (
     merge_options_user_input,
     migrate_entry_options,
     normalize_display_mode,
+    normalize_rotate_180,
     normalize_weather_entity_id,
     normalize_weather_hours,
     validate_display_options,
@@ -75,6 +78,7 @@ def _options_schema(
     display_mode: str,
     weather_entity_id: str | None,
     weather_hours: list[int],
+    rotate_180: bool,
 ) -> vol.Schema:
     """Build the Configure form (panel + display zone + weather schedule)."""
     entity_key: Any
@@ -106,6 +110,7 @@ def _options_schema(
                 mode=SelectSelectorMode.DROPDOWN,
             )
         ),
+        vol.Optional(CONF_ROTATE_180, default=rotate_180): BooleanSelector(),
     }
     return vol.Schema(fields)
 
@@ -301,6 +306,9 @@ class EinkEslOptionsFlow(OptionsFlow):
                 ),
                 weather_hours=normalize_weather_hours(
                     current.get(CONF_WEATHER_HOURS)
+                ),
+                rotate_180=normalize_rotate_180(
+                    current.get(CONF_ROTATE_180)
                 ),
             ),
             errors=errors,

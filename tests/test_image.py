@@ -124,3 +124,26 @@ def test_preview_png_bytes_round_trips_quantized_rgba() -> None:
     with Image.open(BytesIO(png)) as opened:
         assert opened.size == (4, 2)
         assert opened.convert("RGB").getpixel((0, 0)) == (255, 0, 0)
+
+
+def test_prepare_image_rotate_180_moves_corner_pixel() -> None:
+    # Red only at top-left → after 180° it must land at bottom-right.
+    source = Image.new("RGB", (4, 2), (255, 255, 255))
+    source.putpixel((0, 0), (255, 0, 0))
+    buffer = BytesIO()
+    source.save(buffer, format="PNG")
+
+    encoded = prepare_image(
+        buffer.getvalue(),
+        width=4,
+        height=2,
+        colors="bwr",
+        mode="nearest",
+        fit="stretch",
+        rotate_180=True,
+    )
+    png = preview_png_bytes(encoded.preview_rgba, encoded.width, encoded.height)
+    with Image.open(BytesIO(png)) as opened:
+        rgb = opened.convert("RGB")
+        assert rgb.getpixel((0, 0)) == (255, 255, 255)
+        assert rgb.getpixel((3, 1)) == (255, 0, 0)

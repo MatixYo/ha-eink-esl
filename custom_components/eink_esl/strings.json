@@ -45,12 +45,14 @@
           "panel_id": "Panel",
           "display_mode": "Display mode",
           "weather_entity_id": "Weather entity",
-          "weather_hours": "Automatic refresh hours"
+          "weather_hours": "Automatic refresh hours",
+          "rotate_180": "Rotate display 180°"
         },
         "data_description": {
           "display_mode": "Image keeps a static upload. Weather renders a card and can refresh on the hour.",
           "weather_entity_id": "Required when display mode is Weather.",
-          "weather_hours": "Local clock hours (for example 06:00 and 12:00). Leave empty for manual refresh only."
+          "weather_hours": "Local clock hours (for example 06:00 and 12:00). Leave empty for manual refresh only.",
+          "rotate_180": "Flip image and weather frames for upside-down mounts. Applies on the next preview or send."
         }
       }
     },

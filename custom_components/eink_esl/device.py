@@ -19,6 +19,7 @@ from .const import (
     CONF_ADDRESS,
     CONF_DISPLAY_MODE,
     CONF_PANEL_ID,
+    CONF_ROTATE_180,
     CONF_WEATHER_ENTITY_ID,
     CONF_WEATHER_HOURS,
     DISPLAY_MODE_IMAGE,
@@ -28,6 +29,7 @@ from .const import (
 from .display_mode import (
     DisplayMode,
     normalize_display_mode,
+    normalize_rotate_180,
     normalize_weather_entity_id,
     normalize_weather_hours,
 )
@@ -94,6 +96,11 @@ class EinkEslDevice:
         """Whole clock hours (0–23) for automatic weather refresh."""
         return normalize_weather_hours(self.entry.options.get(CONF_WEATHER_HOURS))
 
+    @property
+    def rotate_180(self) -> bool:
+        """True when the packed framebuffer should be rotated 180°."""
+        return normalize_rotate_180(self.entry.options.get(CONF_ROTATE_180))
+
     async def async_encode(
         self,
         image_bytes: bytes,
@@ -113,6 +120,7 @@ class EinkEslDevice:
                 mode=mode,
                 fit=fit,
                 background=background,
+                rotate_180=self.rotate_180,
             )
         except (ImageError, ProtocolError) as err:
             raise HomeAssistantError(str(err)) from err

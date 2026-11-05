@@ -5,6 +5,7 @@ from __future__ import annotations
 from custom_components.eink_esl.const import (
     CONF_DISPLAY_MODE,
     CONF_PANEL_ID,
+    CONF_ROTATE_180,
     CONF_WEATHER_ENTITY_ID,
     CONF_WEATHER_HOURS,
     DISPLAY_MODE_IMAGE,
@@ -13,6 +14,7 @@ from custom_components.eink_esl.const import (
 from custom_components.eink_esl.display_mode import (
     migrate_entry_options,
     normalize_display_mode,
+    normalize_rotate_180,
     normalize_weather_entity_id,
     normalize_weather_hours,
     options_need_migration,
@@ -43,6 +45,14 @@ def test_normalize_weather_entity_id() -> None:
     assert normalize_weather_entity_id("") is None
 
 
+def test_normalize_rotate_180() -> None:
+    assert normalize_rotate_180(None) is False
+    assert normalize_rotate_180(False) is False
+    assert normalize_rotate_180(True) is True
+    assert normalize_rotate_180("yes") is True
+    assert normalize_rotate_180("0") is False
+
+
 def test_migrate_entry_options_fills_defaults() -> None:
     migrated = migrate_entry_options(
         {CONF_PANEL_ID: "bwry-350"},
@@ -51,6 +61,7 @@ def test_migrate_entry_options_fills_defaults() -> None:
     assert migrated[CONF_PANEL_ID] == "bwry-350"
     assert migrated[CONF_DISPLAY_MODE] == DISPLAY_MODE_IMAGE
     assert migrated[CONF_WEATHER_HOURS] == []
+    assert migrated[CONF_ROTATE_180] is False
     assert options_need_migration({}) is True
     assert options_need_migration(migrated) is False
 
@@ -62,11 +73,13 @@ def test_migrate_preserves_weather_settings() -> None:
             CONF_DISPLAY_MODE: "weather",
             CONF_WEATHER_ENTITY_ID: "weather.home",
             CONF_WEATHER_HOURS: [12, 6],
+            CONF_ROTATE_180: True,
         }
     )
     assert migrated[CONF_DISPLAY_MODE] == DISPLAY_MODE_WEATHER
     assert migrated[CONF_WEATHER_ENTITY_ID] == "weather.home"
     assert migrated[CONF_WEATHER_HOURS] == [6, 12]
+    assert migrated[CONF_ROTATE_180] is True
 
 
 def test_validate_display_options_requires_weather_entity() -> None:

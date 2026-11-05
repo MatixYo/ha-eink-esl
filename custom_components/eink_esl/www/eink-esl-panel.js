@@ -53,6 +53,7 @@ class EinkEslPanel extends HTMLElement {
     this._sendingWeather = false;
     this._displayMode = "image";
     this._weatherHours = [];
+    this._rotate180 = false;
     this._hoursTimer = null;
     this._savingDisplay = false;
     this._fileLabel = "";
@@ -155,6 +156,18 @@ class EinkEslPanel extends HTMLElement {
           margin: 2px 0 0;
           font-size: 0.75rem;
           color: var(--secondary-text-color);
+        }
+        label.check {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          margin-top: 10px;
+          font-size: 0.85rem;
+          color: var(--primary-text-color);
+        }
+        label.check input {
+          width: auto;
+          margin: 0;
         }
         select {
           width: 100%;
@@ -356,6 +369,10 @@ class EinkEslPanel extends HTMLElement {
               <select id="device"></select>
             </label>
             <p class="field-hint" id="panel-size"></p>
+            <label class="check">
+              <input id="rotate-180" type="checkbox" />
+              Rotate 180°
+            </label>
             <div class="mode-tabs" role="tablist" aria-label="Display mode">
               <button
                 type="button"
@@ -497,6 +514,9 @@ class EinkEslPanel extends HTMLElement {
       this._weatherHours = this._parseHoursInput(event.target.value);
       this._updateActions();
     });
+    root.getElementById("rotate-180").addEventListener("change", (event) => {
+      void this._setRotate180(Boolean(event.target.checked));
+    });
     root
       .getElementById("save-weather")
       .addEventListener("click", () => void this._saveWeatherSchedule());
@@ -559,7 +579,22 @@ class EinkEslPanel extends HTMLElement {
     if (hoursInput && document.activeElement !== hoursInput) {
       hoursInput.value = this._formatHoursInput(this._weatherHours);
     }
+    const rotate = root.getElementById("rotate-180");
+    if (rotate) rotate.checked = Boolean(this._rotate180);
     this._updateActions();
+  }
+
+  async _setRotate180(enabled) {
+    const previous = this._rotate180;
+    this._rotate180 = enabled;
+    this._applyDisplayModeUi();
+    const ok = await this._saveDisplayOptions({ rotate_180: enabled });
+    if (!ok) {
+      this._rotate180 = previous;
+      this._applyDisplayModeUi();
+      return;
+    }
+    this._schedulePreview();
   }
 
   async _loadDisplayOptions(deviceId) {
@@ -578,6 +613,7 @@ class EinkEslPanel extends HTMLElement {
       this._weatherHours = Array.isArray(data.weather_hours)
         ? data.weather_hours.map((h) => Number(h)).filter((h) => h >= 0 && h <= 23)
         : [];
+      this._rotate180 = Boolean(data.rotate_180);
       this._applyDisplayModeUi();
       this._refreshWeatherEntities();
     } catch {
@@ -616,6 +652,9 @@ class EinkEslPanel extends HTMLElement {
       this._weatherHours = Array.isArray(data.weather_hours)
         ? data.weather_hours
         : this._weatherHours;
+      if (typeof data.rotate_180 === "boolean") {
+        this._rotate180 = data.rotate_180;
+      }
       this._applyDisplayModeUi();
       return true;
     } catch (error) {

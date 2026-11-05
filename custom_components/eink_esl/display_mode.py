@@ -10,6 +10,7 @@ from typing import Any, Literal
 from .const import (
     CONF_DISPLAY_MODE,
     CONF_PANEL_ID,
+    CONF_ROTATE_180,
     CONF_WEATHER_ENTITY_ID,
     CONF_WEATHER_HOURS,
     DISPLAY_MODE_IMAGE,
@@ -68,6 +69,16 @@ def normalize_weather_entity_id(value: Any) -> str | None:
     return text
 
 
+def normalize_rotate_180(value: Any) -> bool:
+    """Return whether the panel framebuffer should be rotated 180°."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    text = str(value or "").strip().lower()
+    return text in {"1", "true", "yes", "on"}
+
+
 def migrate_entry_options(
     options: dict[str, Any] | None,
     data: dict[str, Any] | None = None,
@@ -96,6 +107,9 @@ def migrate_entry_options(
     options[CONF_WEATHER_ENTITY_ID] = normalize_weather_entity_id(
         options.get(CONF_WEATHER_ENTITY_ID)
     )
+    options[CONF_ROTATE_180] = normalize_rotate_180(
+        options.get(CONF_ROTATE_180)
+    )
 
     return options
 
@@ -107,12 +121,18 @@ def options_need_migration(options: dict[str, Any] | None) -> bool:
         return True
     if CONF_WEATHER_HOURS not in options:
         return True
+    if CONF_ROTATE_180 not in options:
+        return True
     if options.get(CONF_DISPLAY_MODE) != normalize_display_mode(
         options.get(CONF_DISPLAY_MODE)
     ):
         return True
     if options.get(CONF_WEATHER_HOURS) != normalize_weather_hours(
         options.get(CONF_WEATHER_HOURS)
+    ):
+        return True
+    if options.get(CONF_ROTATE_180) != normalize_rotate_180(
+        options.get(CONF_ROTATE_180)
     ):
         return True
     return False
