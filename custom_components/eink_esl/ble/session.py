@@ -38,6 +38,39 @@ def _is_length_error(error: BaseException) -> bool:
     return "length" in message or "mtu" in message or "too long" in message
 
 
+def _is_proxy_display_write_quirk(error: BaseException) -> bool:
+    """True for field-seen proxy errors that may still mean DISPLAY was queued.
+
+    Do not match generic disconnect/timeout here — those often mean the write
+    never left the host (tag would not refresh).
+    """
+    text = str(error).lower()
+    needles = (
+        "esp_gatt_error",
+        "gatt operation error",
+        "error=129",
+        "description=internal error",
+        "bluetooth gatt error",
+    )
+    return any(needle in text for needle in needles)
+
+
+def _is_post_write_display_link_loss(error: BaseException) -> bool:
+    """True when DISPLAY write returned but ACK/link was lost during refresh."""
+    text = str(error).lower()
+    needles = (
+        "esp_gatt_error",
+        "gatt operation error",
+        "error=129",
+        "description=internal error",
+        "bluetooth gatt error",
+        "disconnected",
+        "not connected",
+        "no ack",
+    )
+    return any(needle in text for needle in needles)
+
+
 def _raise_if_aborted(abort: Callable[[], bool] | None) -> None:
     if abort is not None and abort():
         raise TransferAborted()
@@ -151,11 +184,71 @@ class EinkSession:
 
         _raise_if_aborted(abort)
         report(TransferProgress("display", 0, 1))
-        await self._send_status(
-            build_display(device_type),
-            f"Display 0x{device_type:02x}",
-            abort,
-        )
+        await self._send_display(device_type, abort)
+
+    async def _send_display(
+        self,
+        device_type: int,
+        abort: Callable[[], bool] | None,
+    ) -> None:
+        """Send DISPLAY once; treat post-write proxy drop as success.
+
+        ESL starts refreshing after DISPLAY. ESPHome ``bluetooth_proxy`` often
+        returns GATT 129 / disconnect / missing ACK while the panel is already
+        updating — retrying the whole image causes a second refresh and a false
+        UI failure. Only soft-succeed after the write returns (or a narrow proxy
+        quirk on write); generic disconnect/timeout on write still fails.
+        """
+        packet = build_display(device_type)
+        _raise_if_aborted(abort)
+        self._transport.drain_notifications()
+        _LOGGER.debug("Display: %s", to_hex(packet, 8))
+
+        try:
+            await self._write(packet)
+        except Exception as err:
+            if _is_proxy_display_write_quirk(err):
+                _LOGGER.info(
+                    "Display write hit proxy GATT quirk (%s) — "
+                    "treating transfer as complete",
+                    err,
+                )
+                return
+            raise TransferError(str(err) or type(err).__name__) from err
+
+        # Write returned: DISPLAY was handed to the radio; ACK is best-effort.
+        try:
+            while True:
+                try:
+                    notification = await self._transport.next_notification(
+                        self._status_ack_timeout_s
+                    )
+                except TimeoutError as err:
+                    raise TransferError("No ACK") from err
+                result = self._match_status_ack(notification)
+                if result == "ignore":
+                    continue
+                if isinstance(result, BaseException):
+                    raise result
+                return
+        except TransferError as err:
+            if _is_post_write_display_link_loss(err):
+                _LOGGER.info(
+                    "Display written; link lost before ACK (%s) — "
+                    "treating transfer as complete",
+                    err,
+                )
+                return
+            raise
+        except Exception as err:
+            if _is_post_write_display_link_loss(err):
+                _LOGGER.info(
+                    "Display written; link lost before ACK (%s) — "
+                    "treating transfer as complete",
+                    err,
+                )
+                return
+            raise TransferError(str(err) or type(err).__name__) from err
 
     async def _send_status(
         self,
@@ -209,9 +302,12 @@ class EinkSession:
         abort: Callable[[], bool] | None,
         timeout_s: float,
         match: Callable[[bytes], str | BaseException],
+        *,
+        max_attempts: int = MAX_RETRIES,
     ) -> None:
         last_error: BaseException | None = None
-        for attempt in range(1, MAX_RETRIES + 1):
+        attempts = max(1, int(max_attempts))
+        for attempt in range(1, attempts + 1):
             _raise_if_aborted(abort)
             self._transport.drain_notifications()
             try:
@@ -247,7 +343,7 @@ class EinkSession:
                         "Retry %s response",
                         "without" if self._prefer_without_response else "with",
                     )
-                if _is_length_error(err) or attempt == MAX_RETRIES:
+                if _is_length_error(err) or attempt == attempts:
                     if isinstance(err, TransferError):
                         raise
                     raise TransferError(str(err)) from err

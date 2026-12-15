@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.47] - 2026-12-15
+
+### Fixed
+
+- After DISPLAY, treat proxy link-drop / GATT 129 / missing ACK as success — tag already refreshes; avoids a second full upload and a false failure in the UI
+
 ## [0.1.46] - 2026-12-15
 
 ### Fixed
