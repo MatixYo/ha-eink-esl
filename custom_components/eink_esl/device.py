@@ -15,6 +15,7 @@ from homeassistant.exceptions import HomeAssistantError
 
 from .ble import EinkBleClient, TransferAborted, TransferError, TransferProgress
 from .ble.client import DEFAULT_CONNECT_TIMEOUT_S
+from .ble.connect import is_retryable_connect_error
 from .const import (
     CONF_ADDRESS,
     CONF_DISPLAY_MODE,
@@ -295,7 +296,7 @@ class EinkEslDevice:
                         self.address,
                         err,
                     )
-                    if not _is_retryable_connect_error(err):
+                    if not is_retryable_connect_error(err):
                         raise HomeAssistantError(str(err)) from err
                     if attempt < CONNECT_RETRY_MAX:
                         await _async_sleep_abortable(
@@ -334,7 +335,7 @@ class EinkEslDevice:
             remaining = deadline - loop.time()
             if remaining <= 0:
                 break
-            if burst_error is not None and not _is_retryable_connect_error(
+            if burst_error is not None and not is_retryable_connect_error(
                 burst_error
             ):
                 raise HomeAssistantError(str(burst_error)) from burst_error
@@ -577,24 +578,6 @@ def _best_connectable_ble_device(hass: HomeAssistant, address: str) -> object | 
         key=lambda item: getattr(item.advertisement, "rssi", -999) or -999,
     )
     return best.ble_device
-
-
-def _is_retryable_connect_error(err: Exception) -> bool:
-    """True when waiting for another advertisement is worth it."""
-    text = str(err).lower()
-    needles = (
-        "connection slot",
-        "out of connection slots",
-        "no backend",
-        "not found",
-        "no scanner currently",
-        "esp_gatt_conn",
-        "disconnected",
-        "timeout",
-        "timed out",
-        "in progress",
-    )
-    return any(needle in text for needle in needles)
 
 
 def _reachability_reason(hass: HomeAssistant, address: str) -> str | None:

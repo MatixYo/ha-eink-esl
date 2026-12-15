@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.46] - 2026-12-15
+
+### Fixed
+
+- BLE connect uses `bleak_retry_connector.establish_connection` (proxy-aware; silences bare `BleakClient.connect` warning)
+- Transient ESPHome proxy GATT failures (`ESP_GATT_ERROR`, GATT 129 / internal error) retry within the existing advertisement window
+
 ## [0.1.45] - 2026-11-05
 
 ### Added
