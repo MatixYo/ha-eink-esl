@@ -136,4 +136,6 @@ class EinkBleClient:
         return await async_gatt_connect(
             ble_device,
             timeout_s=self._connect_timeout_s,
+            name=f"ESL {self._address}",
+            ble_device_callback=self._ble_device_callback,
         )
