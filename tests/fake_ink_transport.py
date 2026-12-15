@@ -24,12 +24,16 @@ class FakeInkTransport:
         fail_acks: int = 0,
         mismatch_on_packet: int | None = None,
         drop_until_response_write: bool = False,
+        silent_display: bool = False,
+        gatt_error_on_display: bool = False,
     ) -> None:
         self.supports_write_with_response = write_with_response
         self.supports_write_without_response = write_without_response
         self._fail_acks = fail_acks
         self._mismatch_on_packet = mismatch_on_packet
         self._drop_until_response_write = drop_until_response_write
+        self._silent_display = silent_display
+        self._gatt_error_on_display = gatt_error_on_display
         self._queue: asyncio.Queue[bytes] = asyncio.Queue()
         self.writes: list[tuple[bytes, bool]] = []
 
@@ -50,7 +54,18 @@ class FakeInkTransport:
             return
 
         command = data[0]
-        if command in (CMD_CLEAR, CMD_START, CMD_DISPLAY):
+        if command == CMD_DISPLAY:
+            if self._gatt_error_on_display:
+                raise RuntimeError(
+                    "Bluetooth GATT Error address=ED:08:00:00:00:50 "
+                    "handle=21 error=129 description=Internal error"
+                )
+            if self._silent_display:
+                # Proxy drops the link while the tag starts refreshing.
+                return
+            await self._queue.put(bytes((CMD_ACK, 0x00)))
+            return
+        if command in (CMD_CLEAR, CMD_START):
             await self._queue.put(bytes((CMD_ACK, 0x00)))
             return
         if command == CMD_CHUNK:

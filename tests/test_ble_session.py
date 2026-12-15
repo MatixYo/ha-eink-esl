@@ -141,3 +141,104 @@ async def test_switches_to_write_with_response_after_no_ack() -> None:
     session = EinkSession(transport, status_ack_timeout_s=0.05)
     await session.clear(CLEAR_WHITE)
     assert any(response for _, response in transport.writes)
+
+
+@pytest.mark.asyncio
+async def test_display_link_drop_without_ack_is_success() -> None:
+    """Proxy often drops GATT after DISPLAY while the tag already refreshes."""
+    transport = FakeInkTransport(silent_display=True)
+    session = EinkSession(transport, payload_size=4, status_ack_timeout_s=0.05)
+    await session.upload(bytes([0x55] * 4), device_type=0x0A)
+    assert transport.writes[-1][0][0] == CMD_DISPLAY
+    assert sum(1 for packet, _ in transport.writes if packet[0] == CMD_DISPLAY) == 1
+
+
+@pytest.mark.asyncio
+async def test_display_gatt_129_on_write_is_success() -> None:
+    """Field quirk: proxy returns 129 on DISPLAY write after radio queued it."""
+    transport = FakeInkTransport(gatt_error_on_display=True)
+    session = EinkSession(transport, payload_size=4, status_ack_timeout_s=0.05)
+    await session.upload(bytes([0x55] * 4), device_type=0x0A)
+    assert transport.writes[-1][0][0] == CMD_DISPLAY
+
+
+@pytest.mark.asyncio
+async def test_display_disconnect_on_write_still_fails() -> None:
+    """Generic disconnect before write completes must not look like success."""
+
+    class DisconnectOnDisplay(FakeInkTransport):
+        async def write(self, data: bytes, *, response: bool) -> None:
+            self.writes.append((data, response))
+            command = data[0]
+            if command == CMD_DISPLAY:
+                raise RuntimeError("Device disconnected")
+            if command in (CMD_CLEAR, CMD_START):
+                await self._queue.put(bytes((0x05, 0x00)))
+                return
+            if command == CMD_CHUNK:
+                packet_number = (data[1] << 8) | data[2]
+                await self._queue.put(
+                    bytes(
+                        (
+                            0x05,
+                            (packet_number >> 8) & 0xFF,
+                            packet_number & 0xFF,
+                        )
+                    )
+                )
+                return
+            raise AssertionError(f"Unexpected command 0x{command:02x}")
+
+    session = EinkSession(
+        DisconnectOnDisplay(), payload_size=4, status_ack_timeout_s=0.05
+    )
+    with pytest.raises(TransferError, match="disconnected"):
+        await session.upload(bytes([0x55] * 4), device_type=0x0A)
+
+
+@pytest.mark.asyncio
+async def test_display_reject_status_still_fails() -> None:
+    class RejectDisplay(FakeInkTransport):
+        async def write(self, data: bytes, *, response: bool) -> None:
+            self.writes.append((data, response))
+            command = data[0]
+            if command == CMD_DISPLAY:
+                await self._queue.put(bytes((0x05, 0x01)))
+                return
+            if command in (CMD_CLEAR, CMD_START):
+                await self._queue.put(bytes((0x05, 0x00)))
+                return
+            if command == CMD_CHUNK:
+                packet_number = (data[1] << 8) | data[2]
+                await self._queue.put(
+                    bytes(
+                        (
+                            0x05,
+                            (packet_number >> 8) & 0xFF,
+                            packet_number & 0xFF,
+                        )
+                    )
+                )
+                return
+            raise AssertionError(f"Unexpected command 0x{command:02x}")
+
+    session = EinkSession(
+        RejectDisplay(), payload_size=4, status_ack_timeout_s=0.05
+    )
+    with pytest.raises(TransferError, match="Rejected"):
+        await session.upload(bytes([0x55] * 4), device_type=0x0A)
+
+
+@pytest.mark.asyncio
+async def test_clear_still_fails_on_gatt_style_errors() -> None:
+    class FailClear(FakeInkTransport):
+        async def write(self, data: bytes, *, response: bool) -> None:
+            self.writes.append((data, response))
+            raise RuntimeError(
+                "Bluetooth GATT Error address=AA:BB handle=21 "
+                "error=129 description=Internal error"
+            )
+
+    session = EinkSession(FailClear(), status_ack_timeout_s=0.05)
+    with pytest.raises(TransferError, match="error=129"):
+        await session.clear(CLEAR_WHITE)
